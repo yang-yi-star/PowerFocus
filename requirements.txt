@@ -8,13 +8,13 @@
 # （CryptProtectData / CryptUnprotectData），属于系统 API。
 
 # --- 本机 Web 服务层 ---
-fastapi==0.162.4
+fastapi==0.165.1
 starlette==1.10.0
 pydantic==2.14.2
-uvicorn==0.54.0
+uvicorn==0.55.0
 
 # --- HTTP 客户端（云端 API / 本地 llama-server 双通道） ---
-httpx==0.28.1
+httpx==0.29.0
 
 # --- 进程与系统资源采集 ---
 psutil==7.2.2

@@ -29,6 +29,7 @@ import secrets
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -158,6 +159,26 @@ TOOLS: tuple[Tool, ...] = (
              "consent": {"type": "boolean", "description": "用户同意令牌，由前端流程产生"},
              **_CONFIRM_PROP,
          })),
+
+    # ---------- 训练接管（写工具默认不暴露；参数条件必填由专用执行器校验） ----------
+    Tool("pf_train_takeover", "接管本机训练进程加速：dry_run 预览/apply 生效/release 释放。有副作用，必须确认。",
+         "POST", "/api/train/takeover", risk="write",
+         schema=_obj({
+             "mode": {"type": "string", "enum": ["dry_run", "apply", "release"],
+                      "description": "dry_run 预览 / apply 生效 / release 释放"},
+             "pid": {"type": "integer", "minimum": 1, "description": "目标训练进程 PID"},
+             "handle": {"type": "string", "description": "接管句柄，apply/release 时必填"},
+             "profile": {"type": "string", "enum": ["max", "balanced", "eco"],
+                         "description": "加速档位"},
+             "guard": {"type": "boolean", "description": "是否启用内存守卫"},
+             **_CONFIRM_PROP,
+         }, ("mode",))),
+    Tool("pf_train_status", "读取当前训练接管状态（句柄、PID、档位、守卫、基线等）。无副作用。",
+         "GET", "/api/train/status",
+         schema=_obj({
+             "handle": {"type": "string", "description": "接管句柄，可省略"},
+             "pid": {"type": "integer", "description": "训练进程 PID，可省略"},
+         })),
 )
 
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
@@ -203,6 +224,7 @@ class Runtime:
 
     PORT_RANGE = range(18080, 18120)
     CACHE_TTL = 30.0
+    PREVIEW_TTL = 120.0  # 预览缓存与 nonce 语义独立，不复用 NONCE_TTL
 
     def __init__(self, policy: Policy):
         self.policy = policy
@@ -212,6 +234,8 @@ class Runtime:
         self._token_ts = 0.0
         # 应用层显式句柄（2026-07-28 允许）：nonce -> (工具名, 参数摘要, 过期时间)
         self._nonces: dict[str, tuple[str, str, float]] = {}
+        # dry_run 预览只留内存、绝不落盘，保证零状态变更
+        self._preview_cache: dict[int, tuple[str, float]] = {}
         self.call_api: Callable[..., dict] | None = None  # 测试注入点
 
     # -- 一次性确认：绑定工具与参数摘要，用后即失效 --
@@ -349,6 +373,109 @@ class Runtime:
             return {"__http_error__": True, "status": status,
                     "message": str(msg) if msg else "后端请求失败"}
         return data
+
+    # -- 训练接管状态：落盘 state.json + 独立 .lock 文件上的进程级独占锁 --
+    @staticmethod
+    def _takeover_state_path() -> Path:
+        base = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("TEMP") or ".") / "PowerFocus" / "mcp" / "takeover"
+        return base / "state.json"
+
+    @staticmethod
+    def _takeover_state_load() -> dict:
+        try:
+            return json.loads(Runtime._takeover_state_path().read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return {"active_handle": None, "records": {}}
+
+    @staticmethod
+    def _takeover_state_save(state: dict) -> None:
+        p = Runtime._takeover_state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)  # 原子替换：进程中途崩溃也不会留下半截 JSON
+
+    @staticmethod
+    @contextmanager
+    def _takeover_lock():
+        # 锁独立 .lock 文件而非 state.json 本体：state 会被 os.replace 换掉 inode，
+        # 锁本体文件将随替换失效；.lock 文件稳定，且随进程崩溃由 OS 自动释放。
+        import msvcrt  # Windows 标准库，延迟导入以免非 Windows 环境加载本模块失败
+        p = Runtime._takeover_state_path().with_name("state.json.lock")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(p), os.O_CREAT | os.O_RDWR)
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            os.close(fd)
+            raise
+        try:
+            yield
+        finally:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            finally:
+                os.close(fd)
+
+    def _memguard_state(self) -> dict:
+        # 守护脚本把 state 写在自身目录（mem-guard.ps1:39），即 <root>/versions/v0.13/；
+        # root 探测顺序沿用 _token_candidates，实测 LOCALAPPDATA 下并无此文件。
+        roots: list[Path] = []
+        if self.policy.root:
+            roots.append(Path(self.policy.root))
+        else:
+            here = Path(__file__).resolve()
+            for parent in here.parents:
+                if (parent / "versions").is_dir():
+                    roots.append(parent)
+                    break
+            la = os.environ.get("LOCALAPPDATA")
+            if la:
+                roots.append(Path(la) / "PowerFocus")
+        for root in roots:
+            p = root / "versions" / "v0.13" / "mem-guard.state.json"
+            try:
+                return json.loads(p.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+        return {}
+
+    def _guard_alive(self, now: float | None = None) -> bool:
+        """判活：时间戳只有 HH:MM:SS，按当天日期还原后看是否落在 30 秒窗口内。"""
+        ts = self._memguard_state().get("ts")
+        if not isinstance(ts, str):
+            return False
+        parts = ts.split(":")
+        if len(parts) != 3:
+            return False
+        try:
+            hh, mm, ss = (int(x) for x in parts)
+        except ValueError:
+            return False
+        now = time.time() if now is None else now
+        lt = time.localtime(now)
+        try:
+            stamp = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, ss, 0, 0, -1))
+        except (OverflowError, ValueError):
+            return False
+        return 0 <= now - stamp < 30
+
+    # -- dry_run 预览缓存：仅内存，绝不落盘 --
+    @staticmethod
+    def _preview_digest(pid: int, profile: str, guard: bool) -> str:
+        return hashlib.sha256(f"{pid}|{profile}|{guard}".encode("utf-8")).hexdigest()
+
+    def _preview_put(self, pid: int, profile: str, guard: bool) -> None:
+        self._preview_cache[pid] = (self._preview_digest(pid, profile, guard), time.time())
+
+    def _preview_get(self, pid: int, profile: str, guard: bool) -> bool:
+        ent = self._preview_cache.get(pid)
+        if ent is None:
+            return False
+        digest, ts = ent
+        return digest == self._preview_digest(pid, profile, guard) and time.time() - ts <= self.PREVIEW_TTL
 
 
 # ---------------------------------------------------------------- 审计
@@ -503,6 +630,318 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
         return _tool_result(msg_id, {"ok": False, "error": str(e)}, True)
 
 
+# ---------------------------------------------------------------- 训练接管执行器
+
+_TAKEOVER_PROFILES = {
+    "max": ("High", "High"),
+    "balanced": ("AboveNormal", "Normal"),
+    "eco": ("Normal", "Low"),
+}
+
+_TAKEOVER_MSG = {
+    "INPUT_REQUIRED": "执行接管会修改本机状态，需在120秒内用相同参数附加_mcp_confirm重试",
+    "POLICY_DENIED": "写能力未启用，请设置 POWERFOCUS_MCP_ALLOW_WRITE=1",
+    "NONCE_INVALID": "确认nonce无效/过期/与本次参数不匹配，请重新获取",
+    "PARAM_MISMATCH": "apply参数与dry_run预览不一致(pid/profile/guard)，请重新dry_run",
+    "NO_MATCH": "未找到目标进程PID {pid}，请先用pf_processes确认",
+    "ALREADY_TAKEN": "已有接管句柄{handle}处于激活中，请先释放",
+    "TARGET_EXITED": "目标进程PID {pid}已退出，接管已终止",
+    "SERVICE_OFFLINE": "未发现运行中的PowerFocus服务(18080~18119)，请先启动桌面应用",
+    "PARTIAL_FAILURE": "部分动作失败，已尽力补偿，详见applied[]/failed[]",
+    "ERROR": "内部错误（不泄露本机路径）",
+}
+
+
+def _takeover_out(msg_id: Any, mode: str, code: str, data: dict | None = None,
+                  message: str | None = None) -> dict:
+    return _ok(msg_id, {"ok": code == "OK", "mode": mode, "code": code,
+                        "message": message if message is not None else _TAKEOVER_MSG.get(code, "OK"),
+                        "data": data or {}})
+
+
+def _takeover_match_pid(data: dict, pid: int) -> str | None:
+    items = data.get("items", []) if isinstance(data, dict) else []
+    for it in items:
+        if isinstance(it, dict) and str(it.get("pid")) == str(pid):
+            return str(it.get("name") or "")
+    return None
+
+
+def _takeover_plan(pid: int, name: str, profile: str, guard: bool) -> list[dict]:
+    pri, io_pri = _TAKEOVER_PROFILES[profile]
+    steps = [
+        ("focus", {"pid": pid}, "精确锁定目标进程"),
+        ("set_priority", {"pid": pid, "priority": pri}, "调整进程优先级"),
+        ("trim_memory", {"exclude_target": name}, "回收非目标进程内存"),
+        ("set_io_priority", {"pid": pid, "priority": io_pri}, "调整 IO 优先级"),
+        ("set_net_qos", {"process_name": name, "rate_mbps": 0}, "解除网络限速"),
+    ]
+    if guard:
+        steps.append(("mem_guard", {"op": "start"}, "启动内存守卫让路"))
+    return [{"action": a, "params": p, "effect": e} for a, p, e in steps]
+
+
+def _takeover_baseline(pid: int, name: str) -> dict:
+    # 后端不提供进程原优先级/限速查询，按 Windows 默认基线恢复
+    return {"pid": pid, "process_name": name, "priority": "Normal",
+            "io_priority": "Normal", "net_rate_mbps": 0,
+            "guard_running": False, "focused": False}
+
+
+def _takeover_reverse(action: str, baseline: dict, name: str) -> dict | None:
+    return {
+        "focus": {"action": "unfocus", "pid": baseline.get("pid")},
+        "set_priority": {"action": "set_priority", "pid": baseline.get("pid"),
+                         "priority": baseline.get("priority", "Normal")},
+        "trim_memory": None,  # 内存回收不可逆，明确不恢复
+        "set_io_priority": {"action": "set_io_priority", "pid": baseline.get("pid"),
+                            "priority": baseline.get("io_priority", "Normal")},
+        "set_net_qos": {"action": "set_net_qos", "process_name": name, "rate_mbps": 0},
+        "mem_guard": {"action": "mem_guard", "op": "stop"},
+    }.get(action)
+
+
+def _takeover_bad(resp: Any) -> bool:
+    # E-08：ok=True 仍可能是 text 以 ERROR: 开头的业务失败
+    return (not isinstance(resp, dict) or resp.get("__http_error__")
+            or resp.get("ok") is False
+            or str(resp.get("text") or "").lstrip().startswith("ERROR:"))
+
+
+def _takeover_preview(msg_id: Any, args: dict, rt: Runtime) -> dict:
+    pid, profile = args["pid"], args.get("profile", "balanced")
+    guard = args.get("guard", True)
+    try:
+        procs = rt.api("GET", "/api/processes", query={"q": str(pid)})
+        rt.api("GET", "/api/snapshot")  # 只读基线，供测试断言前后快照一致
+    except RuntimeError:
+        return _takeover_out(msg_id, "dry_run", "SERVICE_OFFLINE")
+    name = _takeover_match_pid(procs, pid)
+    if not name:
+        return _takeover_out(msg_id, "dry_run", "NO_MATCH",
+                             message=_TAKEOVER_MSG["NO_MATCH"].format(pid=pid))
+    rt._preview_put(pid, profile, guard)
+    return _takeover_out(msg_id, "dry_run", "OK", {
+        "pid": pid, "profile": profile,
+        "plan": _takeover_plan(pid, name, profile, guard),
+        "baseline": _takeover_baseline(pid, name),
+        "estimated_effect": "目标进程 %s 将获得更高优先级、IO 优先、内存回收与网络不限速%s。"
+                            % (name, "，并启用内存守卫" if guard else ""),
+    })
+
+
+def _takeover_apply(msg_id: Any, args: dict, rt: Runtime) -> dict:
+    pid, profile = args["pid"], args.get("profile", "balanced")
+    guard = args.get("guard", True)
+    if not rt._preview_get(pid, profile, guard):
+        return _takeover_out(msg_id, "apply", "PARAM_MISMATCH")
+    try:
+        procs = rt.api("GET", "/api/processes", query={"q": str(pid)})
+    except RuntimeError:
+        return _takeover_out(msg_id, "apply", "SERVICE_OFFLINE")
+    name = _takeover_match_pid(procs, pid)
+    if not name:
+        # 预览命中过、此刻却找不到：目标在两步之间退出
+        return _takeover_out(msg_id, "apply", "TARGET_EXITED",
+                             message=_TAKEOVER_MSG["TARGET_EXITED"].format(pid=pid))
+    state = rt._takeover_state_load()
+    if state.get("active_handle"):
+        return _takeover_out(msg_id, "apply", "ALREADY_TAKEN",
+                             message=_TAKEOVER_MSG["ALREADY_TAKEN"].format(handle=state["active_handle"]))
+    lock = rt._takeover_lock()
+    try:
+        lock.__enter__()
+    except OSError:
+        return _takeover_out(msg_id, "apply", "ALREADY_TAKEN",
+                             message=_TAKEOVER_MSG["ALREADY_TAKEN"].format(handle="其他进程"))
+    try:
+        state = rt._takeover_state_load()
+        if state.get("active_handle"):
+            return _takeover_out(msg_id, "apply", "ALREADY_TAKEN",
+                                 message=_TAKEOVER_MSG["ALREADY_TAKEN"].format(handle=state["active_handle"]))
+        handle = secrets.token_urlsafe(18)
+        baseline = _takeover_baseline(pid, name)
+        applied: list[dict] = []
+        failed: list[dict] = []
+        for step in _takeover_plan(pid, name, profile, guard):
+            action = step["action"]
+            try:
+                resp = rt.api("POST", "/api/command", payload={"action": action, **step["params"]})
+            except Exception as e:
+                failed.append({"action": action, "message": type(e).__name__})
+                break
+            text = str(resp.get("text") or "") if isinstance(resp, dict) else ""
+            if _takeover_bad(resp):
+                failed.append({"action": action, "message": text[:200] or "后端请求失败"})
+                break
+            applied.append({"action": action, "status": "ok", "message": text[:200]})
+        if failed:
+            for item in reversed(applied):
+                rev = _takeover_reverse(item["action"], baseline, name)
+                if rev:
+                    try:
+                        rt.api("POST", "/api/command", payload=rev)
+                    except Exception:
+                        pass  # best-effort 补偿：失败不覆盖原始失败原因
+            return _takeover_out(msg_id, "apply", "PARTIAL_FAILURE",
+                                 {"handle": handle, "pid": pid, "applied": applied, "failed": failed})
+        started = time.strftime("%Y-%m-%dT%H:%M:%S")
+        state["active_handle"] = handle
+        state["records"][handle] = {
+            "handle": handle, "pid": pid, "profile": profile, "guard": guard,
+            "status": "active", "baseline": baseline, "applied": applied,
+            "started_at": started, "command_line": name,
+        }
+        rt._takeover_state_save(state)
+        return _takeover_out(msg_id, "apply", "OK", {
+            "handle": handle, "pid": pid, "applied": applied, "failed": [],
+            "guard": guard, "started_at": started,
+        })
+    except Exception:
+        return _takeover_out(msg_id, "apply", "ERROR")
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _takeover_release(msg_id: Any, args: dict, rt: Runtime) -> dict:
+    handle = args["handle"]
+    state = rt._takeover_state_load()
+    rec = state.get("records", {}).get(handle)
+    if rec is None or rec.get("status") == "released":
+        return _takeover_out(msg_id, "release", "OK", {
+            "handle": handle, "pid": (rec or {}).get("pid"), "reverted": [],
+            "guard_stopped": False, "restored_baseline": (rec or {}).get("baseline") or {},
+        })  # 重复 release 幂等
+    baseline = rec.get("baseline") or _takeover_baseline(rec.get("pid"), "")
+    name = rec.get("command_line") or ""
+    reverted: list[dict] = []
+    for item in reversed(rec.get("applied", [])):
+        rev = _takeover_reverse(item.get("action"), baseline, name)
+        if not rev:
+            continue
+        try:
+            resp = rt.api("POST", "/api/command", payload=rev)
+            status = "failed" if _takeover_bad(resp) else "ok"
+        except Exception:
+            status = "failed"
+        reverted.append({"action": item.get("action"), "status": status})
+    rec["status"] = "released"
+    if state.get("active_handle") == handle:
+        state["active_handle"] = None
+    rt._takeover_state_save(state)
+    return _takeover_out(msg_id, "release", "OK", {
+        "handle": handle, "pid": rec.get("pid"), "reverted": reverted,
+        "guard_stopped": any(r["action"] == "mem_guard" and r["status"] == "ok" for r in reverted),
+        "restored_baseline": baseline,
+    })
+
+
+def _execute_takeover(msg_id: Any, args: dict, policy: Policy, rt: Runtime,
+                      params: dict | None = None) -> dict:
+    t = TOOL_BY_NAME["pf_train_takeover"]
+    args = args if isinstance(args, dict) else {}
+    mode = args.get("mode")
+
+    # 校验必须早于豁免：mode 缺省/大小写变体由 _validate 拒绝，-32602 不进业务 code
+    check = {k: v for k, v in args.items() if k != "_mcp_confirm"}
+    bad = _validate(t, check)
+    if bad:
+        return _err(msg_id, -32602, bad)
+    pid = args.get("pid")
+    if mode == "release":
+        if not args.get("handle"):
+            return _err(msg_id, -32602, "缺少必填参数: handle")
+    elif not isinstance(pid, int) or isinstance(pid, bool) or pid < 1:
+        return _err(msg_id, -32602, "dry_run/apply 必须有 pid（>=1）")
+
+    # 静态 true 不是服务端签发的 nonce，归 nonce 类拒绝
+    cv = args.get("_mcp_confirm")
+    if cv is not None and not isinstance(cv, str):
+        return _takeover_out(msg_id, mode, "NONCE_INVALID")
+
+    if not policy.permits(t):
+        _audit(t.name, t.risk, args, False, 0, "policy_denied")
+        return _takeover_out(msg_id, mode, "POLICY_DENIED")
+
+    clean = {k: v for k, v in args.items()
+             if k in t.schema["properties"] and k != "_mcp_confirm"}
+    digest = rt.args_digest(t.name, clean)
+
+    if mode == "dry_run":  # 唯一豁免：校验通过后不 mint、不 POST、不写 state
+        return _takeover_preview(msg_id, args, rt)
+
+    confirm = _extract_confirm(args, params or {})
+    if not confirm:
+        nonce = rt.mint_nonce(t.name, digest)
+        _audit(t.name, t.risk, args, False, 0, "nonce_issued")
+        return _ok(msg_id, {
+            "ok": False, "mode": mode, "code": "INPUT_REQUIRED",
+            "message": _TAKEOVER_MSG["INPUT_REQUIRED"], "nonce": nonce,
+            "confirm": {"nonce": nonce, "expiresInSec": int(NONCE_TTL), "field": "_mcp_confirm"},
+            "data": {},
+        })
+    good, _ = rt.consume_nonce(confirm, t.name, digest)
+    if not good:
+        _audit(t.name, t.risk, args, False, 0, "nonce_rejected")
+        return _takeover_out(msg_id, mode, "NONCE_INVALID")
+
+    _audit(t.name, t.risk, args, True, 0, "")
+    if mode == "apply":
+        return _takeover_apply(msg_id, args, rt)
+    return _takeover_release(msg_id, args, rt)
+
+
+def _execute_train_status(msg_id: Any, args: dict, policy: Policy, rt: Runtime,
+                          params: dict | None = None) -> dict:
+    args = args if isinstance(args, dict) else {}
+    handle, pid = args.get("handle"), args.get("pid")
+    state = rt._takeover_state_load()
+    key = handle or (state.get("active_handle") if pid is None else None)
+    rec = state.get("records", {}).get(key) if key else None
+    if rec is None and pid is not None:
+        for h, item in state.get("records", {}).items():
+            if str(item.get("pid")) == str(pid):
+                rec, key = item, h
+                break
+    if rec is None:
+        return _ok(msg_id, {"ok": True, "state": "idle",
+                            "message": "当前无接管记录", "data": {}})
+
+    data = {
+        "handle": key, "pid": rec.get("pid"),
+        "command_line": rec.get("command_line") or None,  # 后端无真实命令行，只用进程名
+        "applied_actions": [a.get("action") for a in rec.get("applied", []) if isinstance(a, dict)],
+        "guard_alive": rt._guard_alive(),
+        "started_at": rec.get("started_at"),
+        "baseline": rec.get("baseline") or {},
+    }
+    inner = rec.get("status", "idle")
+    if inner in ("idle", "released"):
+        return _ok(msg_id, {"ok": True, "state": "idle", "message": "接管已释放", "data": data})
+    if inner != "active":
+        return _ok(msg_id, {"ok": True, "state": inner, "message": "状态查询完成", "data": data})
+
+    # 守护按内存阈值工作、不盯 pid，只能借 status 查询懒检测目标退出
+    try:
+        procs = rt.api("GET", "/api/processes", query={"q": str(rec.get("pid"))})
+    except RuntimeError:
+        return _ok(msg_id, {"ok": True, "state": "error", "message": "状态查询失败", "data": data})
+    if _takeover_match_pid(procs, rec.get("pid")) is not None:
+        return _ok(msg_id, {"ok": True, "state": "active", "message": "接管中", "data": data})
+    try:
+        resp = rt.api("POST", "/api/command", payload={"action": "mem_guard", "op": "stop"})
+    except Exception:
+        resp = None
+    if resp is None or _takeover_bad(resp):
+        return _ok(msg_id, {"ok": True, "state": "error", "message": "守护停止失败", "data": data})
+    rec["status"] = "target_exited"
+    if state.get("active_handle") == key:
+        state["active_handle"] = None
+    rt._takeover_state_save(state)
+    return _ok(msg_id, {"ok": True, "state": "target_exited",
+                        "message": "目标进程已退出，守护已停止", "data": data})
+
+
 def capabilities(policy: Policy) -> dict:
     return {
         "tools": {"listChanged": False, "available": len(visible_tools(policy))},
@@ -602,6 +1041,11 @@ def handle(msg: Any, policy: Policy | None = None, rt: Runtime | None = None) ->
         params = _params_of(msg)
         name = params.get("name")
         args = params.get("arguments") or {}
+        # 专用执行器自带策略判定（POLICY_DENIED 需对外可达），先于通用白名单检查接线
+        if name == "pf_train_takeover":
+            return _execute_takeover(msg_id, args, policy, rt, params)
+        if name == "pf_train_status":
+            return _execute_train_status(msg_id, args, policy, rt, params)
         t = TOOL_BY_NAME.get(str(name))
         if t is None:
             return _err(msg_id, -32602, "Unknown tool: %s" % name)

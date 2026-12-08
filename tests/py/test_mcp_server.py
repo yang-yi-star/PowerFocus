@@ -87,8 +87,8 @@ def test_tools_list_deterministic_with_cache_hints():
     names_a = [t["name"] for t in a["result"]["tools"]]
     names_b = [t["name"] for t in b["result"]["tools"]]
     assert names_a == names_b == sorted(names_a)
-    # 默认只读 11 个：v0.11.1 基线 10 个 + pf_security_scan_status（扫描状态查询，只读）
-    assert len(names_a) == len(set(names_a)) == 11
+    # 默认只读 12 个：原 11 个（含 pf_security_scan_status）+ pf_train_status（训练接管状态查询，只读）
+    assert len(names_a) == len(set(names_a)) == 12
     assert a["result"]["ttlMs"] == 60000
     assert a["result"]["cacheScope"] == "server"
 
@@ -296,3 +296,32 @@ def test_audit_record_contains_only_argument_keys(tmp_path, monkeypatch):
     text = (tmp_path / "PowerFocus" / "mcp" / "audit.jsonl").read_text(encoding="utf-8")
     assert "SUPER_SECRET" not in text and "game" not in text
     assert "token" in text and "arg_keys" in text
+
+
+# ---------------------------------------------------------------- 训练接管基线同步
+
+def test_default_policy_hides_train_takeover_and_keeps_all_read_only():
+    names = [t["name"] for t in _rpc("tools/list")["result"]["tools"]]
+    assert "pf_train_takeover" not in names
+    assert sum(1 for t in mcp.visible_tools(_policy()) if t.risk != "read") == 0
+
+
+def test_train_takeover_nonce_first_call_and_static_true(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    write = _policy(allow_write=True)
+    for args in ({"mode": "apply", "pid": 4242},
+                 {"mode": "release", "handle": "h1"}):
+        _, rt = _rt(policy=write)
+        first = _call_tool("pf_train_takeover", args, policy=write, rt=rt)
+        assert first["result"]["code"] == "INPUT_REQUIRED"  # 专用外壳走 code，非通用 resultType
+        assert first["result"]["confirm"]["nonce"]
+    _, rt = _rt(policy=write)
+    bad = _call_tool("pf_train_takeover", {"mode": "apply", "pid": 4242,
+                                           "_mcp_confirm": True}, policy=write, rt=rt)
+    assert bad["result"]["code"] == "NONCE_INVALID"
+
+
+def test_train_status_visible_under_any_policy():
+    for pol in (_policy(), _policy(allow_write=True)):
+        names = [t["name"] for t in _rpc("tools/list", policy=pol)["result"]["tools"]]
+        assert "pf_train_status" in names

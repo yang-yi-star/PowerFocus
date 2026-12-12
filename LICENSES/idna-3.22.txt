@@ -1,16 +1,16 @@
 PowerFocus 第三方许可证全文
 ==============================================================================
 Package: idna
-Version: 3.20
+Version: 3.22
 SPDX-License-Identifier: BSD-3-Clause
 Declared metadata: BSD-3-Clause
 
 License source(s):
-  - .venv\Lib\site-packages\idna-3.20.dist-info\licenses\LICENSE.md  sha256=1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04  bytes=1541
+  - .venv\Lib\site-packages\idna-3.22.dist-info\licenses\LICENSE.md  sha256=1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04  bytes=1541
 
 License text:
 
------ .venv\Lib\site-packages\idna-3.20.dist-info\licenses\LICENSE.md -----
+----- .venv\Lib\site-packages\idna-3.22.dist-info\licenses\LICENSE.md -----
 BSD 3-Clause License
 
 Copyright (c) 2013-2026, Kim Davies and contributors.

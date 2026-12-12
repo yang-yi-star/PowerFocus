@@ -13,8 +13,8 @@
 （可选能力，详见下文「安全扫描」）。
 
 > 诚实定位：这是个人开发者维护的开源项目。**源码仓库**只含项目原创代码（Python / PowerShell / HTML），
-> 不包含第三方二进制；**Release 单文件 exe** 由 PyInstaller 打包，内含 CPython 与 38 个
-> Python 包。卡巴斯基 KVRT、Node.js 等外部组件不入仓库、不入 exe，由应用在用户明确同意后
+> 不包含第三方二进制；**Release 单文件 exe** 由 PyInstaller 打包，内含 CPython 与锁文件声明的
+> Python 依赖。卡巴斯基 KVRT、Node.js 等外部组件不入仓库、不入 exe，由应用在用户明确同意后
 > 从官方源下载到本机。完整边界见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)、
 > [LICENSES/](LICENSES/README.md) 与 [SBOM.cdx.json](SBOM.cdx.json)。
 
@@ -100,26 +100,32 @@ cd PowerFocus
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# 3. 安装运行依赖（精确锁定见 requirements.lock.txt）
-python -m pip install -r requirements.txt
+# 3. 安装运行依赖（顶层声明 + 完整传递依赖约束）
+python -m pip install -r requirements.txt -c requirements.lock.txt
 
-# 4. 运行桌面端（product/v1.00 源码形态）
+# 4. 配置本机 llama.cpp（只在使用本地模型时需要；私有文件不会提交）
+Copy-Item config\inference.example.json config\inference.local.json
+# 编辑 inference.local.json 的 llama_cpp.server_exe，或设置 LLAMA_SERVER_EXE
+
+# 5. 运行桌面端（product/v1.00 源码形态）
 python product\v1.00\app\main.py
 ```
 
-打包为独立 exe（可选，需 PyInstaller）：
+打包为独立 exe（可选，完整开发/构建依赖见 `requirements-dev.txt`）：
 
 ```powershell
-cd product\v1.00
-.\build\build.ps1 -Clean    # 产物输出到 dist\电脑算力调度中心.exe
+python -m pip install -r requirements-dev.txt
+pwsh -NoProfile -File product\v1.00\build\build.ps1 -Clean -ReleaseTag v0.13.0
+# 产物：product\v1.00\dist\电脑算力调度中心.exe，同时生成 VERSION.json、SBOM 与许可证附件
 ```
 
 ## 版本机制
 
 - `versions/` 存放调度内核的各历史版本（v0.05 … v0.13），`versions/current.json`
   指向当前生效内核；根目录的 `电脑算力调度中心.ps1` 是跟随该指针的兼容转发壳。
-- `product/v1.00/` 是桌面端产品（源码 + 打包 + 安装脚本），依赖内核 ≥ v0.07。
-  产品版本与内核版本是两条线，互不影响。
+- `product/v1.00/` 是桌面端产品（源码 + 打包 + 安装脚本），当前要求内核 ≥ v0.13。
+- 对外发布号、产品目录槽和内核槽分开记录：当前源码对齐 Release `v0.13.0` / 产品槽 `v1.00` /
+  内核槽 `v0.13`；应用关于页、EXE 旁 `VERSION.json` 和 MCP 元数据使用同一发布号。
 - 变更历史见 [CHANGELOG.md](CHANGELOG.md)；开发日志见 `DEVELOPMENT_LOG.md`。
 
 ## 安全模型

@@ -1,19 +1,19 @@
 PowerFocus 第三方许可证全文
 ==============================================================================
-Package: fastapi
-Version: 0.162.0
+Package: annotated-doc
+Version: 0.0.7
 SPDX-License-Identifier: MIT
 Declared metadata: MIT
 
 License source(s):
-  - .venv\Lib\site-packages\fastapi-0.162.0.dist-info\licenses\LICENSE  sha256=4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e  bytes=1086
+  - .venv\Lib\site-packages\annotated_doc-0.0.7.dist-info\licenses\LICENSE  sha256=fff170779a6acbf65abdb405c087f1cee1786691e4a96a4034517e4a504a0cdf  bytes=1086
 
 License text:
 
------ .venv\Lib\site-packages\fastapi-0.162.0.dist-info\licenses\LICENSE -----
+----- .venv\Lib\site-packages\annotated_doc-0.0.7.dist-info\licenses\LICENSE -----
 The MIT License (MIT)
 
-Copyright (c) 2018 Sebastián Ramírez
+Copyright (c) 2025 Sebastián Ramírez
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

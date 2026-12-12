@@ -3,8 +3,12 @@
 
 $ErrorActionPreference = 'Stop'
 
-$k = 'E:\PowerFocus\versions\v0.11\电脑算力调度中心_v0.11.ps1'
-$m = 'E:\Model_Zone\Qwen3.8-27B-UD-Q4_K_M\Qwen3.8-27B-UD-Q4_K_M.gguf'
+$Root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'Resolve-CurrentKernel.ps1')
+. (Join-Path $PSScriptRoot 'Resolve-InferenceEngine.ps1')
+$k = Resolve-PowerFocusKernelEntry -Root $Root
+$m = Resolve-PowerFocusModelPath -Root $Root
+if (-not $m) { throw '请在 inference.local.json 配置 default_model_path，或设置 POWERFOCUS_MODEL_PATH。' }
 
 "当前 PowerShell 版本: $($PSVersionTable.PSVersion)"
 ""

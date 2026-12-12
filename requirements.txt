@@ -1,5 +1,5 @@
 # PowerFocus 运行时依赖（顶层，精确锁定）
-# 采集自 E:\PowerFocus\.venv / Python 3.13，2026-11-14 实测 pip freeze。
+# 采集并实测于 Python 3.13，2026-12-12 统一升级。
 # 用途：重建打包环境，保证不同机器产出的 exe 依赖一致。
 # 安装：python -m pip install -r requirements.txt -c requirements.lock.txt
 #
@@ -8,13 +8,13 @@
 # （CryptProtectData / CryptUnprotectData），属于系统 API。
 
 # --- 本机 Web 服务层 ---
-fastapi==0.162.4
+fastapi==0.168.0
 starlette==1.10.0
-pydantic==2.14.2
-uvicorn==0.54.0
+pydantic==2.14.4
+uvicorn==0.56.0
 
 # --- HTTP 客户端（云端 API / 本地 llama-server 双通道） ---
-httpx==0.28.1
+httpx==0.29.0
 
 # --- 进程与系统资源采集 ---
 psutil==7.2.2

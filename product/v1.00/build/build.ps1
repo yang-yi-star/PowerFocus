@@ -2,38 +2,50 @@
 # 用途：在源码改动后重新生成单文件 exe。
 # 依赖：项目 .venv 内已安装 pyinstaller / pywebview / psutil / fastapi / uvicorn / httpx
 #   （路径一律由 $PSScriptRoot 推导，不再写死开发机的 E:\... ）
-param([switch]$Clean)
+param(
+    [switch]$Clean,
+    [string]$ReleaseTag = ''
+)
 
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
 $Root = Split-Path $Here -Parent
+$VersionFile = Join-Path $Root 'app\VERSION.json'
+if (-not (Test-Path -LiteralPath $VersionFile)) { throw "缺少发布版本真源：$VersionFile" }
+$VersionData = Get-Content -LiteralPath $VersionFile -Raw -Encoding utf8 | ConvertFrom-Json
+if (-not $ReleaseTag) { $ReleaseTag = [string]$VersionData.release }
+if ($ReleaseTag -notmatch '^v\d+\.\d+\.\d+$') { throw "ReleaseTag 必须是 vX.Y.Z：$ReleaseTag" }
+if ([string]$VersionData.release -ne $ReleaseTag) {
+    throw "构建 tag $ReleaseTag 与 app/VERSION.json $($VersionData.release) 不一致"
+}
+$McpVersionFile = Join-Path (Split-Path (Split-Path $Root -Parent) -Parent) 'mcp\VERSION.json'
+$McpVersion = Get-Content -LiteralPath $McpVersionFile -Raw -Encoding utf8 | ConvertFrom-Json
+if ([string]$McpVersion.target_app_version -ne $ReleaseTag.TrimStart('v')) {
+    throw "MCP target_app_version=$($McpVersion.target_app_version) 与 $ReleaseTag 不一致"
+}
 # 2026-11-13：把 V0.10 自检/引擎模块与统一数据目录模块一起收进 exe，
 # 让应用进程自己就能跑组件自检，不依赖外部源码目录或对话环境。
 $Repo = Split-Path (Split-Path $Root -Parent) -Parent
-# 2026-11-15 修复（关键）：此前这里写死 versions\v0.10，
-# 导致每次打包都把这 4 个 Python 组件（app_paths / dependency_bootstrap /
-# kvrt_bundle / engine_adapters / security_scan）的**旧副本**塞进 exe，
-# 于是"内核指针已指到新版本、exe 里跑的却是旧组件"。
-# 现改为跟随 versions\current.json 的指针：打包自动带上当前正式版的组件。
+# 打包严格跟随 versions\current.json；指针或目录异常时直接失败，
+# 不再静默回退到旧内核组件，避免 EXE 与当前源码配置混用。
 $CurrentJson = Join-Path $Repo 'versions\current.json'
-$V010 = $null
-if (Test-Path -LiteralPath $CurrentJson) {
-    $curVer = (Get-Content -LiteralPath $CurrentJson -Raw -Encoding UTF8 | ConvertFrom-Json).version
-    if ($curVer) {
-        $cand = Join-Path $Repo "versions\$curVer"
-        if (Test-Path -LiteralPath $cand) { $V010 = $cand }
+if (-not (Test-Path -LiteralPath $CurrentJson)) { throw "缺少当前内核指针：$CurrentJson" }
+$curVer = (Get-Content -LiteralPath $CurrentJson -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if (-not $curVer) { throw "versions/current.json 未声明 version" }
+$ComponentDir = Join-Path $Repo "versions\$curVer"
+if (-not (Test-Path -LiteralPath $ComponentDir -PathType Container)) {
+    throw "当前内核组件目录不存在：$ComponentDir"
+}
+$RequiredComponents = @('dependency_bootstrap.py', 'kvrt_bundle.py', 'engine_adapters.py', 'security_scan.py')
+if (-not (Test-Path -LiteralPath (Join-Path $Repo 'app_paths.py') -PathType Leaf)) {
+    throw "缺少仓库根共享组件：app_paths.py"
+}
+foreach ($name in $RequiredComponents) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ComponentDir $name) -PathType Leaf)) {
+        throw "当前内核缺少打包组件：$curVer\$name"
     }
 }
-if (-not $V010) {
-    # 指针缺失或指向不存在的目录：退回"含这 4 个组件的最高版本目录"
-    $best = Get-ChildItem -LiteralPath (Join-Path $Repo 'versions') -Directory -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -match '^v\d+\.\d+$' -and (Test-Path -LiteralPath (Join-Path $_.FullName 'dependency_bootstrap.py')) } |
-        Sort-Object { [version]($_.Name.TrimStart('v')) } -Descending |
-        Select-Object -First 1
-    if ($best) { $V010 = $best.FullName }
-}
-if (-not $V010) { throw "未找到可打包的版本模块目录（versions\current.json 与 versions\v* 均不可用）" }
-Write-Host "打包用的组件目录: $V010"
+Write-Host "打包用的组件目录: $ComponentDir"
 $Py = Join-Path $Repo '.venv\Scripts\pyinstaller.exe'
 if (-not (Test-Path -LiteralPath $Py)) {
     $cmd = Get-Command pyinstaller -ErrorAction SilentlyContinue
@@ -70,7 +82,7 @@ $pyArgs = @(
     '--manifest', $Manifest,
     "--add-data=$webPath;web",
     '--paths', $Repo,
-    '--paths', $V010,
+    '--paths', $ComponentDir,
     '--hidden-import', 'app_paths',
     '--hidden-import', 'dependency_bootstrap',
     '--hidden-import', 'kvrt_bundle',
@@ -99,6 +111,13 @@ if ($code -ne 0) { throw "打包失败，退出码 $code（详见 $packLog）" }
 
 $out = Join-Path $Root 'dist\电脑算力调度中心.exe'
 $Dist = Split-Path $out -Parent
+$DistVersion = [ordered]@{
+    release = $ReleaseTag
+    product_slot = 'v1.00'
+    kernel_version = $curVer
+    built_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+$DistVersion | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Dist 'VERSION.json') -Encoding utf8NoBOM
 # 2026-11-24（P1-1）：把许可证附件复制到 dist，和 exe 一起分发。
 $Attachments = @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SBOM.cdx.json')
 foreach ($name in $Attachments) {
@@ -109,6 +128,10 @@ foreach ($name in $Attachments) {
 $LicSrc = Join-Path $Repo 'LICENSES'
 $LicDst = Join-Path $Dist 'LICENSES'
 if (-not (Test-Path -LiteralPath $LicSrc)) { throw "缺少许可证目录：$LicSrc" }
+if (Test-Path -LiteralPath $LicDst) {
+    # dist 是生成物：整目录重建，避免上次构建的旧版本许可证残留。
+    Remove-Item -LiteralPath $LicDst -Recurse -Force
+}
 New-Item -ItemType Directory -Path $LicDst -Force | Out-Null
 Get-ChildItem -LiteralPath $LicSrc -File | Copy-Item -Destination $LicDst -Force
 $licCount = (Get-ChildItem -LiteralPath $LicDst -File | Measure-Object).Count

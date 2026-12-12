@@ -14,14 +14,10 @@
     连接列表、进程名、审计列表全部注入；
     出口 IP 用假 httpx，绝不发真实请求；计划任务目录用 tmp_path。
 """
-import asyncio
 import json
-import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_DIR = ROOT / "product" / "v1.00" / "app"

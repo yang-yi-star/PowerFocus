@@ -18,14 +18,13 @@
 # 全局配置区
 # ============================================================
 
-# 工具根目录
-$script:ToolRoot = "E:\PowerFocus"
+# 工具根目录与推理配置（公开仓库不保存开发机路径）
+$script:ToolRoot = $PSScriptRoot
+. (Join-Path $script:ToolRoot 'tools\Resolve-InferenceEngine.ps1')
 
-# llama.cpp 可执行文件路径【监督修正：改为本机真实路径】
-$script:LlamaServerPath = "E:\Program Files\llama.cpp\bin\llama-server.exe"
-
-# GGUF 模型文件路径【监督修正：改为本机真实路径】
-$script:ModelPath = "E:\Model_Zone\Qwen3.8-27B-UD-Q4_K_M\Qwen3.8-27B-UD-Q4_K_M.gguf"
+# llama.cpp 与默认模型路径：环境变量 → inference.local.json → 示例配置
+$script:LlamaServerPath = Resolve-LlamaServerExe -Root $script:ToolRoot
+$script:ModelPath = Resolve-PowerFocusModelPath -Root $script:ToolRoot
 
 # llama-server 监听地址与端口
 $script:LlamaHost = "127.0.0.1"

@@ -1,5 +1,7 @@
 # 调度组：先用 PowerFocus 内核的 request_power 给 ollama 补给算力，再测速
-$k = 'E:\PowerFocus\versions\v0.11\电脑算力调度中心_v0.11.ps1'
+$Root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'Resolve-CurrentKernel.ps1')
+$k = Resolve-PowerFocusKernelEntry -Root $Root
 . $k
 
 $ollamaPid = (Get-Process -Name 'ollama' -ErrorAction SilentlyContinue | Select-Object -First 1).Id

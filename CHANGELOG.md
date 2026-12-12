@@ -7,7 +7,7 @@
 版本递增规则（小更新 / 功能版本 / 全面更新）见 [`docs/VERSION_POLICY.md`](docs/VERSION_POLICY.md)。
 
 > **版本真源（2026-11-14 定，工程审计 P0）**
-> 唯一对外版本号 = **GitHub Release tag（当前 0.12.0）**，遵循 SemVer 2.0.0。
+> 唯一对外版本号 = **GitHub Release tag（当前 0.13.0）**，遵循 SemVer 2.0.0。
 > 仓库里另有两类数字，只是「代码目录 / 内核迭代槽」，不是发布版本，不得当作 tag 引用：
 > - `product/v1.00` — 桌面端代码目录名与数据目录版本槽；
 > - `versions/current.json` → `v0.13`（stable）；内核逐版独立目录，指针切换以 `versions/VERSIONING.md` 记录为准。
@@ -17,7 +17,28 @@
 
 ## [Unreleased]
 
-### 本轮已落地（2026-11-26，应用化补齐，带回归）
+### 后续功能版本
+
+- 基于 llama.cpp 原生 `fit-params` / `bench` 的多场景自动调参与可回滚模型档案；本轮明确只统一现有应用与依赖，不把尚未实装的功能写成已完成。
+
+## 仓库发布（唯一对外版本真源）
+
+### [0.13.0] - 2026-12-12
+
+#### 本轮成套同步
+
+- 修复网页与 MCP `/api/boost` 的契约断裂：HTTP `mode=dry_run/apply` 现在显式转换为内核布尔 `apply`，非法模式返回 400；新增 3 个总线参数回归测试。
+- 新增 `tools/Resolve-InferenceEngine.ps1` 与 `config/inference.example.json`：引擎和默认模型路径按环境变量、本机私有配置、公开示例解析；模型路由、校准、统一内存模块和开发检查共用同一定位器。llama.cpp 本轮保持实测 b12032。
+- `calibrate-models.ps1` 从 v2/v3 旧目录切换到 `versions/current.json`；固定个人模型矩阵和外部看门狗的 `calibrate-vram.ps1` 归入历史实验，不冒充通用自动调参。`dev-check.ps1` 同步当前内核、心跳、锁与 MCP 路径，并修正把测试文件误报为心跳泄漏的问题。
+- v0.12/v0.13 一次性补丁、旧模型录入和固定个人目录的实验脚本已原样归入 `archive/legacy-tools-2026-12-12/`；通用 GGUF 扫描器改为显式传根目录，不再默认扫描全盘或写旧 v3 目录。
+- 主应用、MCP、安装器与 EXE 旁侧 `VERSION.json` 对齐 0.13.0；MCP 默认只读工具实为 12 个（新增 `pf_train_status`），写工具包含需逐次确认的 `pf_train_takeover`。新增统一 MCP ZIP 打包器，过滤缓存并校验包内版本。
+- 第三方许可证与 CycloneDX 1.7 SBOM 按 41 项实装依赖重建；生成器清理过期许可证、同步第三方声明，并拒绝 lock 漂移和缺附件。dist 许可证目录改为整批重建，不再残留旧版本全文。
+- 打包严格跟随当前内核指针，缺少组件即失败，不再回退旧版本；新增 `tools/check_release.py` 作为版本、内核、公开配置和已装依赖的一致性门禁。
+- 运行时、测试与构建依赖统一升级并重新锁定；Starlette TestClient 使用其新支持的 `httpx2`，应用运行时 HTTP 仍使用 httpx。
+- GitHub Actions 升级到经官方 tag 核验的 checkout v5.1.0 / setup-python v6.3.0（SHA 固定）；Release 改为测试、构建、打包全部完成后一次发布，移除 EXE `continue-on-error` 和并行发布竞态。
+- 历史 2026-11-05 验收记录已移至 MANIFEST 的 `validation_history`，不再冒充本轮结果；本轮验证结果见下方“验证”。
+
+#### 应用化补齐（2026-11-26，带回归）
 
 - **版本真源统一**：新增 `product/v1.00/app/version.py` 单一真源（环境变量 → 旁侧 VERSION.json → git describe → `dev`）；`/api/health` 与窗口标题改接真源，同时回报 release 版本、内部槽与内核版本，不再三处分裂。
 - **关于页 + 更新检查**：`/api/about` 展示版本/槽/内核/Python/许可与外链；`/api/update-check` 只对比 GitHub Release tag、不自动下载，网络失败或无 Release 如实返回，不抛 500。
@@ -27,7 +48,15 @@
 - **总览本地模型优先**：总览 verdict 下新增模型卡（已载入数量、模型名、显存、内核在线三态），通用 CPU/内存 KPI 下移为辅助行。
 - **系统托盘（本轮降级）**：pywebview 6.2.1 无原生托盘 API，pythonnet 双消息循环长稳未验证；`close_action` 枚举保留 `tray`，前端该项禁用并标注下一版接入，本轮关闭行为只落地 `exit`。详见 `docs/roadmap.md`。
 
-### 已知待办（如实列出，避免误判完成度）
+#### 验证
+
+- 核心改动后完整套件 `PASS 19 / FAIL 0`，pytest 261 项、前端 33+46 项通过。最终旧工具归档和探针通用化后，184 个 PS 语法、261 项 pytest、前端及所有行为组均通过；受 Windows 提交内存不足打断的 4 个行为组已逐项串行复跑通过，未屏蔽失败。
+- 新 EXE：20,606,570 字节，SHA256 `ce068c4c77f6f0974787573d694e7fc5dfdcd496b80b3b026653db568b862502`；实机 `/api/health` 返回 `v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true`。
+- MCP ZIP：36,433 字节，SHA256 `146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8`；默认只读工具实测 12 个。
+- `pip check` 通过、`pip list --outdated=[]`、Ruff 全通过；两个 workflow 完成 YAML 解析。完整校验值见 dist `SHA256SUMS.txt`。
+- 未做：真实 UI 视觉验收、llama.cpp 升级与模型全量重测、自动调参、GitHub 远端发布。
+
+#### 已知待办（如实列出，避免误判完成度）
 
 - 应用内每日自动扫描调度器（`run_scheduled_loop()`）已实现，但尚未随主进程常驻启动。
 - 模拟进度条只存在于 `versions/*/prototype` 演示页（页面自标「仍是模拟」）；产品版前端无该按钮，安全扫描走 `/api/security/scan` 真实路由。
@@ -37,7 +66,7 @@
   结构化回执 `{ok, ts, payload}`、模型路径改相对解析、端口集中注入、exe 冒烟测试与覆盖率门槛
   （见 `docs/engineering-audit.md` 路线图；第二批只完成总线分层、幂等 id、端口与就绪判定）。
 
-### 双专家审查后明确未修的安全项（本轮不假装完成）
+#### 双专家审查后明确未修的安全项（本轮不假装完成）
 
 红队视角攻防审计与 Bug 猎手共提交 14 + 30 条发现，本轮只落地与 MCP 发行物直接相关的 P0。
 以下保持开放状态，需单独排期或产品授权：
@@ -48,8 +77,6 @@
 - **F8**：`dependency_bootstrap.py` 的同意令牌是源码可读的硬编码常量。
 - **F10**：部分写操作未进审计日志；**F13**：exe 未做 Authenticode 签名（需证书决策）。
 - **B7/B8/B9/B11/B12/B13** 等 P1/P2 级并发与参数校验细节，见审查记录。
-
-## 仓库发布（唯一对外版本真源）
 
 ### [0.12.0] - 2026-11-15
 

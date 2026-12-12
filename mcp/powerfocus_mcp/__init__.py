@@ -6,8 +6,17 @@
 import json
 from pathlib import Path
 
-__version__ = "0.12.0"
-APP_VERSION = "0.12.0"
+def _published_versions() -> dict:
+    p = Path(__file__).resolve().parent.parent / "VERSION.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}
+
+
+_RELEASE = _published_versions()
+__version__ = str(_RELEASE.get("mcp_version") or "0+unknown")
+APP_VERSION = str(_RELEASE.get("target_app_version") or __version__)
 SERVER_NAME = "powerfocus-mcp"
 
 # 协议版本是兼容声明，不是产品版本号。

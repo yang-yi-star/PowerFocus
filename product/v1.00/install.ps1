@@ -27,6 +27,21 @@ $DesktopLnk = Join-Path $Desktop '电脑算力调度中心.lnk'
 $StartupLnk = Join-Path ([Environment]::GetFolderPath('Startup')) '电脑算力调度中心.lnk'
 $UninstallScript = Join-Path $AppDir 'uninstall.ps1'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PowerFocus_v1.00'
+$VersionCandidates = @(
+    (Join-Path $AppDir 'dist\VERSION.json'),
+    (Join-Path $AppDir 'app\VERSION.json')
+)
+$ReleaseTag = ''
+foreach ($candidate in $VersionCandidates) {
+    if (Test-Path -LiteralPath $candidate) {
+        $ReleaseTag = [string](Get-Content -LiteralPath $candidate -Raw -Encoding utf8 | ConvertFrom-Json).release
+        if ($ReleaseTag) { break }
+    }
+}
+if ($ReleaseTag -notmatch '^v\d+\.\d+\.\d+$') {
+    throw "未找到合法发布版本（dist/VERSION.json 或 app/VERSION.json），拒绝写入过期 DisplayVersion。"
+}
+$DisplayVersion = $ReleaseTag.TrimStart('v')
 
 function New-Lnk([string]$Path) {
     # CreateShortcut() 就地改写已存在的 lnk 时会保留未赋值字段（Arguments / IconLocation 都会残留）。
@@ -88,7 +103,7 @@ if (Test-Path -LiteralPath $Exe) {
 }
 New-Item -Path $UninstallKey -Force | Out-Null
 Set-ItemProperty -Path $UninstallKey -Name 'DisplayName'    -Value '电脑算力调度中心' -Type String -Force
-Set-ItemProperty -Path $UninstallKey -Name 'DisplayVersion' -Value '0.12.0' -Type String -Force   # 对外版本号跟 GitHub Release tag 走；内部版本槽 1.00 见 CHANGELOG「版本真源」
+Set-ItemProperty -Path $UninstallKey -Name 'DisplayVersion' -Value $DisplayVersion -Type String -Force   # 与 dist/app VERSION.json 及 GitHub Release tag 对齐
 Set-ItemProperty -Path $UninstallKey -Name 'Publisher'      -Value 'PowerFocus' -Type String -Force
 Set-ItemProperty -Path $UninstallKey -Name 'DisplayIcon'    -Value $Exe -Type String -Force
 Set-ItemProperty -Path $UninstallKey -Name 'InstallLocation' -Value $AppDir -Type String -Force

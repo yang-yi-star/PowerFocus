@@ -17,13 +17,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ServerExe   = 'E:\Program Files\llama.cpp\bin\llama-server.exe'
-$Registry    = 'E:\PowerFocus\v3\model-profiles.json'
-$BaselineRec = 'E:\PowerFocus\v3\logs\baseline-server.json'
-$LogDir      = 'E:\PowerFocus\v3\logs'
+$Root       = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'Resolve-InferenceEngine.ps1')
+$ServerExe  = Resolve-LlamaServerExe -Root $Root
+$Current    = Get-Content -LiteralPath (Join-Path $Root 'versions\current.json') -Raw -Encoding utf8 | ConvertFrom-Json
+$KernelDir  = Join-Path $Root ("versions\{0}" -f $Current.version)
+$Registry   = Join-Path $KernelDir 'model-profiles.json'
+$BaselineRec = Join-Path $KernelDir 'logs\baseline-server.json'
+$LogDir      = Join-Path $KernelDir 'logs'
 $LogFile     = Join-Path $LogDir ('calibration-{0}.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $Port        = 8080
-$MaintFlag   = 'E:\PowerFocus\v3\.maintenance'
+$MaintFlag   = Join-Path $KernelDir '.maintenance'
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 

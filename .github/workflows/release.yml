@@ -1,11 +1,7 @@
 name: release
-# tag 驱动自动发版：push 一个 v* tag 即自动创建 GitHub Release。
-# - mcp-zip：始终执行，从仓库 mcp/ 目录打包并挂为附件（先清理 __pycache__）
-# - exe-build：尽力而为，在 Windows runner 上尝试 PyInstaller 构建，成功则上传 exe；
-#   失败不阻塞发布（continue-on-error），此时需本机构构建作后手动上传。
-# 人工步骤仍按 docs/VERSION_POLICY.md 的 8 步发布闭环：本机改版本号、更新 CHANGELOG、
-# 本机构建 exe 并校验 SHA256 之后，再 push tag；workflow 负责「对外可见的 Latest」一键成形。
 
+# tag 驱动的原子发布：同一 Windows job 内先验版本、跑测试、构建 EXE、生成 MCP/SBOM，
+# 全部成功后才创建或补全 Release。任何一步失败都不会留下“已公开但缺附件”的版本。
 on:
   push:
     tags: ['v*']
@@ -13,106 +9,102 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  mcp-zip:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Build MCP zip from repo
-        run: |
-          find mcp -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
-          VER="${GITHUB_REF_NAME#v}"
-          python3 -m zipfile -c "PowerFocus-MCP-v${VER}.zip" mcp/
-          ls -la "PowerFocus-MCP-v${VER}.zip"
-          sha256sum "PowerFocus-MCP-v${VER}.zip"
-
-      - name: Create release and upload MCP zip + license files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          # Release 已存在（如手工先建了）则只补附件
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            && gh release upload "$GITHUB_REF_NAME" \
-                 "PowerFocus-MCP-v${VER}.zip" LICENSE THIRD_PARTY_NOTICES.md --clobber \
-            || gh release create "$GITHUB_REF_NAME" \
-                 "PowerFocus-MCP-v${VER}.zip" LICENSE THIRD_PARTY_NOTICES.md \
-                 --title "PowerFocus ${GITHUB_REF_NAME}" --generate-notes --latest
-
-      - name: Publish draft and clean mis-named assets
-        # 自愈：tag 被删除重推时 GitHub 会把已发布 Release 转回草稿并与 tag 脱钩；
-        # 这里重新关联 tag、取消草稿状态发布，并清掉历史遗留的错误命名附件。
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          REPO="${{ github.repository }}"
-          REL_ID=$(gh api "repos/$REPO/releases" --jq ".[] | select(.tag_name==\"$GITHUB_REF_NAME\") | .id" | head -1)
-          if [ -z "$REL_ID" ]; then echo "未找到 v* Release（不应发生）"; exit 1; fi
-          gh api -X PATCH "repos/$REPO/releases/$REL_ID" -f tag_name="$GITHUB_REF_NAME" -F draft=false >/dev/null
-          echo "Release $GITHUB_REF_NAME 已关联 tag 并发布"
-          # 清理历史遗留的错名/旧命名 exe 附件（保留唯一正确的 PowerFocus-vX.Y.Z-x64.exe）
-          KEEP="PowerFocus-${GITHUB_REF_NAME}-x64.exe"
-          gh api "repos/$REPO/releases/$REL_ID/assets" --jq '.[] | "\(.name) \(.id)"' |
-            while read -r NAME AID; do
-              if [ "$NAME" = "default.exe" ] || { echo "$NAME" | grep -q -- '-x64\.exe$' && [ "$NAME" != "$KEEP" ]; }; then
-                echo "删除遗留附件 asset $AID ($NAME)"
-                gh api -X DELETE "repos/$REPO/releases/assets/$AID"
-              fi
-            done
-          gh api "repos/$REPO/releases/$REL_ID/assets" --jq '.[] | "\(.name)  \(.size)"'
-
-  exe-build:
+  build-test-publish:
     runs-on: windows-latest
-    continue-on-error: true
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
 
-      - name: Install build dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller
-          if (Test-Path requirements.txt) { pip install -r requirements.txt }
-
-      - name: Build exe with PyInstaller
+      - name: Install locked build dependencies
         shell: pwsh
         run: |
-          if (Test-Path "product/v1.00/build/build.ps1") {
-            pwsh -File "product/v1.00/build/build.ps1"
-          } elseif (Test-Path "电脑算力调度中心.spec") {
-            pyinstaller "电脑算力调度中心.spec" --noconfirm
-          } else {
-            Write-Error "未找到构建脚本或 spec 文件"
-          }
+          python -m pip install --disable-pip-version-check --upgrade pip==26.3.1
+          python -m pip install --disable-pip-version-check -r requirements-dev.txt
 
-      - name: Upload exe artifact
+      - name: Verify release metadata
+        shell: pwsh
+        run: |
+          python tools/check_release.py --check-installed
+          $tag = $env:GITHUB_REF_NAME
+          $declared = (Get-Content 'product/v1.00/app/VERSION.json' -Raw -Encoding utf8 | ConvertFrom-Json).release
+          if ($tag -ne $declared) { throw "tag $tag 与声明版本 $declared 不一致" }
+
+      - name: Lint and test
+        shell: pwsh
+        run: |
+          python -m ruff check product/v1.00/app tests/py mcp/powerfocus_mcp app_paths.py tools/check_release.py tools/generate_license_bundle.py tools/build_mcp_package.py tools/scan-gguf.py tools/scan-py-components.py
+          python -m pytest tests/py -q
+
+      - name: Build EXE and compliance attachments
+        shell: pwsh
+        run: pwsh -NoProfile -File product/v1.00/build/build.ps1 -Clean -ReleaseTag $env:GITHUB_REF_NAME
+
+      - name: Package and verify all release assets
+        shell: pwsh
+        run: |
+          python tools/check_release.py --dist
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $zip = "PowerFocus-MCP-v$ver.zip"
+          python tools/build_mcp_package.py --output-dir .
+          $exe = 'product/v1.00/dist/电脑算力调度中心.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "缺少 EXE：$exe" }
+          $exeName = "PowerFocus-$env:GITHUB_REF_NAME-x64.exe"
+          Copy-Item -LiteralPath $exe -Destination $exeName -Force
+          $assets = @(
+            $exeName,
+            $zip,
+            'product/v1.00/dist/VERSION.json',
+            'product/v1.00/dist/SBOM.cdx.json',
+            'LICENSE',
+            'THIRD_PARTY_NOTICES.md'
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "缺少发布附件：$asset" }
+          }
+          $lines = foreach ($asset in $assets) {
+            $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $asset)"
+          }
+          $lines | Set-Content -LiteralPath SHA256SUMS.txt -Encoding utf8NoBOM
+          Get-Content -LiteralPath SHA256SUMS.txt
+
+      - name: Publish complete release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter "电脑算力调度中心.exe" |
-            Where-Object { $_.FullName -notmatch 'base_library' } |
-            Sort-Object Length -Descending | Select-Object -First 1
-          if (-not $exe) { Write-Error "构建产物中未找到 exe"; exit 1 }
-          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          Write-Host "exe: $($exe.FullName) ($($exe.Length) bytes) SHA256=$hash"
-          # 与历史 Release 附件命名对齐：PowerFocus-vX.Y.Z-x64.exe（保留 v 前缀）
-          $relName = "PowerFocus-$($env:GITHUB_REF_NAME)-x64.exe"
-          $relPath = Join-Path (Split-Path $exe.FullName) $relName
-          Copy-Item -LiteralPath $exe.FullName -Destination $relPath -Force
-          gh release upload "$($env:GITHUB_REF_NAME)" "$relPath" --clobber --repo "${{ github.repository }}"
-
-          # CI 构建的 exe 与本机构建副本不是同一二进制（PyInstaller 非可复现构建），
-          # 把 CI exe 的 SHA256 写进 Release 说明供下载者校验（先去重旧行再追加）。
-          $name = "PowerFocus-$($env:GITHUB_REF_NAME)-x64.exe"
-          $body = gh release view "$($env:GITHUB_REF_NAME)" --json body -q .body
-          $body = $body -replace '(?m)^\*\*PowerFocus-v[\d.]+-x64\.exe\*\*（CI windows-latest 构建）：SHA256 `[0-9a-f]{64}``(\r?\n)?',''
-          $newBody = $body.TrimEnd() + "`n`n**$name**（CI windows-latest 构建）：SHA256 ``$hash``"
-          gh release edit "$($env:GITHUB_REF_NAME)" --notes $newBody --repo "${{ github.repository }}"
+          $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+          $assets = @(
+            "PowerFocus-$env:GITHUB_REF_NAME-x64.exe",
+            "PowerFocus-MCP-v$ver.zip",
+            'product/v1.00/dist/VERSION.json',
+            'product/v1.00/dist/SBOM.cdx.json',
+            'LICENSE',
+            'THIRD_PARTY_NOTICES.md',
+            'SHA256SUMS.txt'
+          )
+          gh release view $env:GITHUB_REF_NAME --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME @assets --clobber --repo "${{ github.repository }}"
+            if ($LASTEXITCODE -ne 0) { throw 'Release 附件上传失败' }
+            gh release edit $env:GITHUB_REF_NAME --draft=false --latest --repo "${{ github.repository }}"
+          } else {
+            gh release create $env:GITHUB_REF_NAME @assets `
+              --title "PowerFocus $env:GITHUB_REF_NAME" --generate-notes --latest `
+              --repo "${{ github.repository }}"
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release 发布失败' }

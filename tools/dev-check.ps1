@@ -12,6 +12,9 @@ param([switch]$Json)
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+$Current = Get-Content -LiteralPath (Join-Path $Root 'versions\current.json') -Raw -Encoding utf8 | ConvertFrom-Json
+$KernelRel = "versions\{0}" -f $Current.version
+$KernelDir = Join-Path $Root $KernelRel
 $items = [System.Collections.Generic.List[object]]::new()
 
 function Add-Item {
@@ -30,7 +33,7 @@ if ($py) {
     $pyv = (& $py --version 2>&1) -join ''
     Add-Item '工具链' 'python' 'PASS' "$pyv  @ $py"
 } else {
-    Add-Item '工具链' 'python' 'FAIL' '未找到 D:\Python313 或本机 Python 3.11/3.12'
+    Add-Item '工具链' 'python' 'FAIL' '未找到仓库 .venv 或本机 Python 3.13+'
 }
 $shim = (Get-Command python -ErrorAction SilentlyContinue).Source
 if ($shim -and $shim -match 'sandbox_runtime') {
@@ -66,22 +69,26 @@ if ($reaPath -and $reaPath -match 'sandbox_runtime') {
 $git = (Get-Command git -ErrorAction SilentlyContinue)
 Add-Item '工具链' 'git' $(if ($git) { 'PASS' } else { 'FAIL' }) $(if ($git) { (& git --version) } else { '未安装' })
 
-$llama = 'E:\Program Files\llama.cpp\bin\llama-server.exe'
-Add-Item '工具链' 'llama-server' $(if (Test-Path $llama) { 'PASS' } else { 'WARN' }) $llama
+. (Join-Path $PSScriptRoot 'Resolve-InferenceEngine.ps1')
+try {
+    $llama = Resolve-LlamaServerExe -Root $Root
+    Add-Item '工具链' 'llama-server' 'PASS' $llama
+} catch {
+    Add-Item '工具链' 'llama-server' 'WARN' $_.Exception.Message
+}
 
 # ---------------- 二、关键文件 ----------------
 $required = [ordered]@{
-    'MCP 服务'      = 'mcp-server.py'
-    'v2 主脚本'     = 'v2\电脑算力调度中心_v2.ps1'
-    'v3 主脚本'     = 'v3\电脑算力调度中心_v3.ps1'
+    'MCP 服务'      = 'mcp\powerfocus_mcp\server.py'
+    '当前内核'      = Join-Path $KernelRel ("电脑算力调度中心_{0}.ps1" -f $Current.version)
     '根转发壳'      = '电脑算力调度中心.ps1'
-    '模型注册表'    = 'v3\model-profiles.json'
-    '模型档案模块'  = 'v3\lib\model-registry.ps1'
-    '回滚模块'      = 'v3\lib\rollback.ps1'
-    '规则引擎'      = 'v2\rules-engine.ps1'
+    '模型注册表'    = Join-Path $KernelRel 'model-profiles.json'
+    '模型档案模块'  = Join-Path $KernelRel 'lib\model-registry.ps1'
+    '回滚模块'      = Join-Path $KernelRel 'lib\rollback.ps1'
+    '规则引擎'      = Join-Path $KernelRel 'rules-engine.ps1'
     '模型路由器'    = 'tools\model-router.ps1'
-    '控制台服务'    = 'app\server.py'
-    '控制台页面'    = 'app\web\index.html'
+    '控制台服务'    = 'product\v1.00\app\server.py'
+    '控制台页面'    = 'product\v1.00\app\web\index.html'
     '开发环境配置'  = 'pyproject.toml'
     '开发日志'      = 'DEVELOPMENT_LOG.md'
     '测试入口'      = 'tests\run-tests.ps1'
@@ -103,32 +110,18 @@ foreach ($port in 8080, 8686, 18080) {
     }
 }
 
-$hb = Join-Path $Root 'v2\v2_heartbeat.json'
-if (Test-Path $hb) {
-    try {
-        $h = Get-Content $hb -Raw -Encoding utf8 | ConvertFrom-Json
-        $alive = $null -ne (Get-Process -Id $h.pid -ErrorAction SilentlyContinue)
-        $age = [math]::Round(((Get-Date) - (Get-Item $hb).LastWriteTime).TotalSeconds, 0)
-        Add-Item '运行态' 'v2 心跳' $(if ($alive) { 'PASS' } else { 'WARN' }) "pid=$($h.pid) tick=$($h.tick) 心跳距今 ${age}s"
-    } catch {
-        Add-Item '运行态' 'v2 心跳' 'WARN' "无法解析：$($_.Exception.Message)"
-    }
-} else {
-    Add-Item '运行态' 'v2 心跳' 'WARN' '无心跳文件（v2 未运行）'
-}
-
-$hb3 = Join-Path $Root 'v3\v3_heartbeat.json'
+$hb3 = Join-Path $KernelDir 'v3_heartbeat.json'
 if (Test-Path $hb3) {
     try {
         $h3 = Get-Content $hb3 -Raw -Encoding utf8 | ConvertFrom-Json
         $alive3 = $null -ne (Get-Process -Id $h3.pid -ErrorAction SilentlyContinue)
         $age3 = [math]::Round(((Get-Date) - (Get-Item $hb3).LastWriteTime).TotalSeconds, 0)
-        Add-Item '运行态' 'v3 心跳' $(if ($alive3) { 'PASS' } else { 'WARN' }) "pid=$($h3.pid) tick=$($h3.tick) bus=$($h3.cmd_bus) 心跳距今 ${age3}s"
+        Add-Item '运行态' '内核心跳' $(if ($alive3) { 'PASS' } else { 'WARN' }) "kernel=$($Current.version) pid=$($h3.pid) tick=$($h3.tick) bus=$($h3.cmd_bus) 心跳距今 ${age3}s"
     } catch {
-        Add-Item '运行态' 'v3 心跳' 'WARN' "无法解析：$($_.Exception.Message)"
+        Add-Item '运行态' '内核心跳' 'WARN' "无法解析：$($_.Exception.Message)"
     }
 } else {
-    Add-Item '运行态' 'v3 心跳' 'WARN' '无心跳文件（v3 未运行）'
+    Add-Item '运行态' '内核心跳' 'WARN' "无心跳文件（$($Current.version) 未运行）"
 }
 
 # ---------------- 三之二、开发环境 ----------------
@@ -143,17 +136,17 @@ if (Test-Path $venvPy) {
     Add-Item '开发环境' '.venv' 'WARN' '未创建（需 python -m venv .venv 后再装依赖）'
 }
 
-$lock = Join-Path $Root 'v3\.v3.lock'
+$lock = Join-Path $KernelDir '.v3.lock'
 if (Test-Path $lock) {
     try {
         $fs = [System.IO.File]::Open($lock, 'Open', 'ReadWrite', 'None')
         $fs.Dispose()
-        Add-Item '运行态' 'v3 单实例锁' 'PASS' '锁文件存在但无进程持有（陈旧文件，可忽略）'
+        Add-Item '运行态' '内核单实例锁' 'PASS' '锁文件存在但无进程持有（陈旧文件，可忽略）'
     } catch {
-        Add-Item '运行态' 'v3 单实例锁' 'WARN' '锁被独占占用：v3 正在运行'
+        Add-Item '运行态' '内核单实例锁' 'WARN' "锁被独占占用：$($Current.version) 正在运行"
     }
 } else {
-    Add-Item '运行态' 'v3 单实例锁' 'PASS' '无锁，v3 未占用'
+    Add-Item '运行态' '内核单实例锁' 'PASS' '无锁，当前内核未占用'
 }
 
 $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
@@ -175,7 +168,7 @@ if (Test-Path (Join-Path $Root '.git')) {
     $dirty = @(git -C $Root status --porcelain)
     Add-Item '版本控制' '仓库' 'PASS' "分支 $branch；最近提交：$(if ($last) { $last } else { '（空仓）' })"
     Add-Item '版本控制' '工作区' $(if ($dirty.Count -eq 0) { 'PASS' } else { 'WARN' }) "未提交改动 $($dirty.Count) 个文件"
-    $leak = @(git -C $Root ls-files | Where-Object { $_ -match 'auth_token|\.log$|heartbeat|rules_state' })
+    $leak = @(git -C $Root ls-files | Where-Object { $_ -match '(^|/)auth_token\.txt$|\.log$|(^|/)v[23]_heartbeat\.json$|(^|/)rules_state\.json$' })
     Add-Item '版本控制' '敏感/运行态入库' $(if ($leak.Count -eq 0) { 'PASS' } else { 'FAIL' }) $(if ($leak.Count -eq 0) { '无泄漏' } else { ($leak -join ', ') })
 } else {
     Add-Item '版本控制' '仓库' 'FAIL' '未执行 git init'

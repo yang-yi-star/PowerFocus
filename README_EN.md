@@ -53,7 +53,7 @@ show a message instead of failing silently.
 
 ## Install
 
-1. Download `PowerFocus-v0.12.0-x64.exe` from
+1. Download `PowerFocus-v0.13.0-x64.exe` from
    [Releases](https://github.com/yang-yi-star/PowerFocus/releases).
    The same Release also carries `LICENSE` and `THIRD_PARTY_NOTICES.md` — keep
    them alongside the binary.
@@ -66,7 +66,7 @@ Windows SmartScreen may warn because the binary is currently **unsigned**.
 If you build from source, compare the SHA256 published in
 [CHANGELOG.md](CHANGELOG.md) for the corresponding Release.
 
-## MCP Server (0.12.0)
+## MCP Server (0.13.0)
 
 PowerFocus ships a **standalone MCP Server** under `mcp/` so other AI agents can
 load it directly with one `mcpServers` entry — see
@@ -76,7 +76,7 @@ clients. Read-only tools are exposed by default; write tools require an explicit
 switch plus a one-time confirmation nonce. The legacy root `mcp-server.py` is
 deprecated and must not be loaded.
 
-Release `v0.12.0` also publishes `PowerFocus-MCP-v0.12.0.zip` as a separate asset.
+Release `v0.13.0` also publishes `PowerFocus-MCP-v0.13.0.zip` as a separate asset.
 Version numbering follows [docs/VERSION_POLICY.md](docs/VERSION_POLICY.md).
 
 ## Development
@@ -89,7 +89,7 @@ python -m ruff check product/v1.00/app tests/py app_paths.py
 
 `requirements-ci.txt` is the minimal CI set. `versions/current.json` points at the
 current stable kernel slot (`v0.13`; v0.12 and v0.11 remain available as stable slots).
-Release tags (`v0.12.x` line onward) are the only public version numbers.
+Release tags (`v0.13.x` line onward) are the only public version numbers.
 
 ## Scope and limits
 

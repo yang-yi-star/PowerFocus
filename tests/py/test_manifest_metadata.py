@@ -41,6 +41,8 @@ def test_manifest_kernel_triplet_is_consistent() -> None:
     )
 
     kernel_dir = Path(manifest["kernel_dir"])
+    if not kernel_dir.is_absolute():
+        kernel_dir = ROOT / kernel_dir
     assert kernel_dir.name == version, (
         f"MANIFEST kernel_dir={kernel_dir} 指向 {kernel_dir.name!r}，"
         f"与 version={version!r} 不一致"

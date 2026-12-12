@@ -12,9 +12,9 @@
 # 新增:
 #   A. 授权"开后门"机制: authorized_apps.json 授权清单 + .auth_token 密钥
 #      GodMode = High/RealTime 优先级 + PriorityBoostEnabled + 高性能电源 + watchdog 守护
-#   B. JSON 命令总线: 轮询 E:\PowerFocus\v3\commands\in\*.json，执行后移入 done\
+#   B. JSON 命令总线: 轮询当前内核目录 commands\in\*.json，执行后移入 done\
 #      动作: focus / unfocus / status / authorize / revoke / set_priority / set_power_plan
-#      status 结果写 E:\PowerFocus\v3\commands\out\status.json（供自然语言层读取）
+#      status 结果写当前内核目录 commands\out\status.json（供自然语言层读取）
 # 铁律: 本文件为新建版本，原 电脑算力调度中心.ps1 保持不动。
 # ============================================================
 

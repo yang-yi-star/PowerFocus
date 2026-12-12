@@ -113,6 +113,9 @@ product/**/dist-v3/
 # 是否从索引移除属需授权的仓库变更，此处只挡住今后新增的副本。
 archive/diagnostics-*/
 
+# 本机推理引擎与默认模型路径；公开仓库只提交 inference.example.json
+/config/inference.local.json
+
 # 本机私有模型清单（通用化）：内置 models-preset.ini 是模板，
 # 各机器自己的模型路径写在这里，绝不提交私有绝对路径。
 models-preset.local.ini

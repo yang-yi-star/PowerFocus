@@ -1,16 +1,16 @@
 PowerFocus 第三方许可证全文
 ==============================================================================
 Package: pyinstaller-hooks-contrib
-Version: 2026.9
+Version: 2026.11
 SPDX-License-Identifier: Apache-2.0
 Declared metadata: License :: OSI Approved :: Apache Software License; License :: OSI Approved :: GNU General Public License v2 (GPLv2)
 
 License source(s):
-  - .venv\Lib\site-packages\pyinstaller_hooks_contrib-2026.9.dist-info\licenses\LICENSE  sha256=91d0baaff00773038e72c0a1fc9d5d2d38706b7a2b9c04f34296608f931b9cd0  bytes=27666
+  - .venv\Lib\site-packages\pyinstaller_hooks_contrib-2026.11.dist-info\licenses\LICENSE  sha256=91d0baaff00773038e72c0a1fc9d5d2d38706b7a2b9c04f34296608f931b9cd0  bytes=27666
 
 License text:
 
------ .venv\Lib\site-packages\pyinstaller_hooks_contrib-2026.9.dist-info\licenses\LICENSE -----
+----- .venv\Lib\site-packages\pyinstaller_hooks_contrib-2026.11.dist-info\licenses\LICENSE -----
 ============================================
 PyInstaller Community Hooks: License details
 ============================================

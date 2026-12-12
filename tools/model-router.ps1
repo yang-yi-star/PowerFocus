@@ -37,7 +37,8 @@ param(
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $Root      = Split-Path $PSScriptRoot -Parent
-$Exe       = 'E:\Program Files\llama.cpp\bin\llama-server.exe'
+. (Join-Path $PSScriptRoot 'Resolve-InferenceEngine.ps1')
+$Exe       = Resolve-LlamaServerExe -Root $Root
 
 function Get-KernelDir {
     # 内核参数源跟随 versions\current.json 指针；不再假设存在 v3\ 目录。

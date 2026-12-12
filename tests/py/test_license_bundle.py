@@ -2,7 +2,7 @@
 """第三方许可证包与 SBOM 的回归测试。
 
 这些测试不联网、不启动应用，只校验仓库内可交付的许可证附件：
-  - 38 个运行时包（不含 pip）都有全文
+  - 当前 lock 中的包（不含 pip）都有全文，数量不硬编码
   - 已核实的关键许可证不被改回错值
   - SBOM 与 index 的包集合一致
   - 打包脚本会把附件复制进 dist
@@ -18,6 +18,10 @@ INDEX = LICENSES / "index.json"
 SBOM = ROOT / "SBOM.cdx.json"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 BUILD = ROOT / "product" / "v1.00" / "build" / "build.ps1"
+EXPECTED_COUNT = sum(
+    1 for raw in (ROOT / "requirements.lock.txt").read_text(encoding="utf-8-sig").splitlines()
+    if raw.strip() and not raw.startswith("#") and "==" in raw
+)
 
 
 def load_index():
@@ -29,14 +33,14 @@ def test_generator_check_passes():
                        cwd=str(ROOT), capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "LICENSE_CHECK=PASS" in r.stdout
-    assert "packages=38" in r.stdout
+    assert f"packages={EXPECTED_COUNT}" in r.stdout
 
 
 def test_index_has_all_runtime_packages():
     idx = load_index()
-    assert idx["package_count"] == 38
+    assert idx["package_count"] == EXPECTED_COUNT
     names = {p["name"] for p in idx["packages"]}
-    assert {"pywebview", "clr_loader", "proxy_tools", "fastapi", "psutil"} <= names
+    assert {"pywebview", "clr_loader", "proxy_tools", "fastapi", "psutil", "httpx2", "httpcore2", "truststore"} <= names
     for p in idx["packages"]:
         target = LICENSES / f"{p['normalized']}-{p['version']}.txt"
         assert target.is_file(), target
@@ -62,9 +66,11 @@ def test_sbom_matches_index():
     idx = load_index()
     sbom = json.loads(SBOM.read_text(encoding="utf-8"))
     assert sbom["bomFormat"] == "CycloneDX"
-    assert sbom["specVersion"] == "1.5"
+    assert sbom["specVersion"] == "1.7"
     assert sbom["metadata"]["component"]["name"] == "PowerFocus"
-    assert len(sbom["components"]) == idx["package_count"] == 38
+    release = json.loads((ROOT / "product/v1.00/app/VERSION.json").read_text(encoding="utf-8"))["release"]
+    assert sbom["metadata"]["component"]["version"] == release.removeprefix("v")
+    assert len(sbom["components"]) == idx["package_count"] == EXPECTED_COUNT
     purls = {c["purl"] for c in sbom["components"]}
     assert "pkg:pypi/pywebview@6.2.1" in purls
     assert "pkg:pypi/clr-loader@0.3.1" in purls
@@ -76,7 +82,7 @@ def test_notices_and_build_are_consistent():
     assert "| clr_loader | 0.3.1 | MIT |" in notices
     assert "| pywebview | 6.2.1 | BSD-3-Clause |" in notices
     assert "| proxy_tools | 0.1.0 | BSD-2-Clause" in notices
-    assert "38 项" in notices
+    assert f"{EXPECTED_COUNT} 项" in notices
     assert "元数据未声明" not in notices
 
     build = BUILD.read_text(encoding="utf-8")

@@ -1146,7 +1146,9 @@ async def boost(req: Request):
     mode = str(body.get("mode") or "dry_run").lower()
     if mode not in ("dry_run", "apply"):
         raise HTTPException(400, "mode 只能是 dry_run 或 apply")
-    cmd = {"action": "boost_model", "mode": mode}
+    # HTTP/MCP 使用 mode=dry_run|apply；PowerShell 内核的既有契约使用布尔 apply。
+    # 两种表达必须在这里显式转换，避免界面显示 apply、内核却按 dry-run 执行。
+    cmd = {"action": "boost_model", "mode": mode, "apply": mode == "apply"}
     model = str(body.get("model") or "").strip()
     if model:
         cmd["model"] = model

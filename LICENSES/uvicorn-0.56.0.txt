@@ -1,16 +1,16 @@
 PowerFocus 第三方许可证全文
 ==============================================================================
 Package: uvicorn
-Version: 0.54.0
+Version: 0.56.0
 SPDX-License-Identifier: BSD-3-Clause
 Declared metadata: BSD-3-Clause
 
 License source(s):
-  - .venv\Lib\site-packages\uvicorn-0.54.0.dist-info\licenses\LICENSE.md  sha256=efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371  bytes=1526
+  - .venv\Lib\site-packages\uvicorn-0.56.0.dist-info\licenses\LICENSE.md  sha256=efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371  bytes=1526
 
 License text:
 
------ .venv\Lib\site-packages\uvicorn-0.54.0.dist-info\licenses\LICENSE.md -----
+----- .venv\Lib\site-packages\uvicorn-0.56.0.dist-info\licenses\LICENSE.md -----
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
 All rights reserved.
 

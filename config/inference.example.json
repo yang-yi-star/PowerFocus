@@ -1,0 +1,12 @@
+{
+  "schema": "powerfocus/inference/v1",
+  "llama_cpp": {
+    "server_exe": "",
+    "verified_build": "b12032"
+  },
+  "default_model_path": "",
+  "_notes": [
+    "公开配置不包含开发机绝对路径。复制为 inference.local.json 后填写本机路径。",
+    "LLAMA_SERVER_EXE 与 POWERFOCUS_MODEL_PATH 环境变量优先级最高。"
+  ]
+}

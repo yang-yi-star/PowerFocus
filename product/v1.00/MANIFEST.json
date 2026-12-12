@@ -2,14 +2,14 @@
   "name": "电脑算力调度中心（桌面端）",
   "version": "1.00",
   "version_label": "v1.00",
-  "build_date": "2026-11-05",
+  "build_date": "2026-12-12",
   "stage": "stable",
   "positioning": "通用型电脑算力调度中心：面向任意进程/应用，不绑定单一应用",
   "entry": "dist\\电脑算力调度中心.exe",
   "installer": "install.ps1",
   "builder": "build\\build.ps1",
   "kernel_version": "v0.13",
-  "kernel_dir": "E:\\PowerFocus\\versions\\v0.13",
+  "kernel_dir": "versions\\v0.13",
   "kernel_required": ">= v0.13",
   "service": {
     "host": "127.0.0.1",
@@ -24,7 +24,9 @@
     "app\\web\\app.js": "界面逻辑：令牌注入、增量渲染进程表、SSE 对话、安全态势与设置页，全部 textContent 渲染（无 innerHTML）",
     "build\\build.ps1": "PyInstaller 打包脚本",
     "install.ps1": "快捷方式安装/卸载",
-    "使用说明.md": "使用与排障文档"
+    "使用说明.md": "使用与排障文档",
+    "app\\version.py": "发布版本真源解析：VERSION.json / Release tag / 开发态",
+    "app\\VERSION.json": "当前发行版本 v0.13.0，构建与安装器共用"
   },
   "dependencies": {
     "runtime": [
@@ -76,8 +78,10 @@
   "lineage": "product-first-release",
   "portable": true,
   "runtime_isolated": true,
-  "verified": {
+  "release_version": "0.13.0",
+  "validation_history": {
     "date": "2026-11-05",
+    "note": "以下为历史基线验收记录，不代表 v0.13.0 本轮验收结果。",
     "checks": [
       "exe 19.3MB 启动成功，WebView2 窗口标题正确",
       "API health / snapshot / parse / command 全链路通过",
@@ -102,5 +106,43 @@
       "前端由浏览器实测：七页导航可切换、仪表实时数值、进程表有数据、控制台无 CSP/JS 报错",
       "run-tests.ps1 → PASS 8 / FAIL 0（pytest 16 passed，含 Host/鉴权/跨源/413/自检/DPAPI/路由加固用例）"
     ]
-  }
+  },
+  "verified": {
+    "date": "2026-12-12",
+    "status": "passed_with_resource_contention_note",
+    "checks": [
+      "核心改动后完整 run-tests.ps1：PASS 19 / FAIL 0；pytest 261 passed；当时 PS 语法 185 个。",
+      "最终旧工具归档与探针通用化后：PS 语法 184 个通过、pytest 261 passed、前端 33+46 通过；目标定位14、心跳10、空action22、总线鉴权14均单独复跑通过。",
+      "后续两次整跑分别被 Windows 事件2004 / 0x800705AF 页面文件不足中断；未删测试或屏蔽错误，资源竞争与单项复测已记录。",
+      "冻结 EXE 实机健康：version=v0.13.0 slot=v1.00 kernel=v0.13 ready=true kernel_alive=true frozen=true。",
+      "MCP 元数据 0.13.0；默认只读工具实测 12 个。",
+      "Ruff All checks passed；pip check 通过；pip list --outdated=[]。",
+      "ci.yml 与 release.yml YAML 解析通过；发布 CLI 参数经 gh help 核实。"
+    ]
+  },
+  "artifacts": {
+    "exe": {
+      "file": "dist/电脑算力调度中心.exe",
+      "bytes": 20606570,
+      "sha256": "ce068c4c77f6f0974787573d694e7fc5dfdcd496b80b3b026653db568b862502"
+    },
+    "mcp_zip": {
+      "file": "dist/PowerFocus-MCP-v0.13.0.zip",
+      "bytes": 36433,
+      "sha256": "146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8"
+    },
+    "sbom": {
+      "file": "dist/SBOM.cdx.json",
+      "bytes": 24588,
+      "sha256": "b606dcaf479d1b2eeb98e11290c895d0e277bfd23a058b5507a53c981bea33bd",
+      "specVersion": "1.7",
+      "packages": 41
+    }
+  },
+  "limitations": [
+    "真实 UI 截图与视觉验收未取得；本结论基于源码、API 与自动化测试。",
+    "llama.cpp 保持 b12032；自动调参与全模型重测属于后续功能版本。",
+    "GitHub 推送、tag 与 Release 本轮尚未执行。",
+    "整跑资源中断的根因处置（页面文件/现有大内存服务）不在本轮修改范围。"
+  ]
 }

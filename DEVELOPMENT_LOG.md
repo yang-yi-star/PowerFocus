@@ -1317,3 +1317,26 @@
 - 本机 exe 未按新基线重打包；Release 物料（exe 字节数/SHA256/许可附件）属发布流程，本轮未擅自发版（#12 剩余项）。
 - F4 总线认证、F7 验签 TOCTOU 重验、F8 同意令牌硬编码、F3 health 限流、KVRT 版本锁定等开放项不变，见 engineering-audit 与 CHANGELOG。
 - 每日扫描调度器常驻、server.py 模块拆分、覆盖率门槛与 exe 冒烟列入 Next。
+
+---
+
+## 2026-12-12 22:45 · v0.13.0 成套同步轮（应用/内核指针/依赖/MCP/EXE/SBOM/发布链）
+
+**范围**：用户明确选择“统一现有应用与依赖”，llama.cpp 保持实测 b12032，自动调参留到后续功能版本；本轮只创建本地 `release/v0.13.0-sync` 分支，未推送、未打 tag、未发布 GitHub Release。
+
+**真实缺陷与修复**：
+1. `/api/boost` 的 HTTP/MCP `mode=dry_run|apply` 未转成 PowerShell 内核检查的布尔 `apply`，apply 会退回 dry-run；服务端补显式转换与非法 mode 400，新增 `test_boost_contract.py` 3 例。
+2. 模型路由、校准、统一内存和 dev-check 分散维护旧盘符/v2/v3/v0.10 路径。新增 `Resolve-InferenceEngine.ps1`、`Resolve-CurrentKernel.ps1` 与公开 `config/inference.example.json`，本机 `inference.local.json` 忽略；显式错误路径不再静默回退旧引擎。当前活动 tools 中旧 v3/v0.11/v0.12 与旧 llama.cpp 绝对路径扫描归零。
+3. 21 个一次性迁移/固定个人模型实验脚本迁入 `archive/legacy-tools-2026-12-12/`，保留证据；`scan-gguf.py` 改为必须显式给扫描根，`scan-py-components.py` 跟随当前内核。未改模型 profile 历史实测数据。
+4. 主应用、安装器、MCP、EXE 旁侧 VERSION 对齐 0.13.0；MCP 默认只读工具按真实列表修正为 12，训练接管列写工具。打包严格跟随 current.json，组件缺失失败，不再回退旧版本；新增 `check_release.py` 门禁。
+5. 依赖成套升级并重锁：FastAPI 0.168.0、httpx 0.29.0、pydantic 2.14.4、uvicorn 0.56.0、Ruff 0.17.7 等；Starlette TestClient 按上游源码引入 httpx2 2.18.1，运行时仍用 httpx。最终 `pip check` 通过、`pip list --outdated=[]`、Ruff 全绿。
+6. 许可证生成器登记 httpcore2/httpx2/truststore，拒绝 lock 漂移/缺附件/过期文件并自动更新第三方声明；SBOM 升级 CycloneDX 1.7、应用版本 0.13.0、41 个包。dist LICENSES 整目录重建，41 份包许可证 + README/index，清掉旧 55 份残留。
+7. Actions 通过官方 `git ls-remote` 核到 checkout v5.1.0 / setup-python v6.3.0，按 SHA 固定。Release 改为同一 Windows job 内验版本→测试→构建→MCP/SBOM/SHA256→发布，删除 EXE continue-on-error 与并行抢先发布。
+
+**过程中的当轮纠错**：新构建预检最初误把根 `app_paths.py` 要求进当前内核目录，预检失败；按真实布局改为根目录单独校验、当前内核校验另外 4 组件后构建成功。旧桌面正常关窗 20 秒未退时未强杀，稍后自行退出，再启动新 EXE。
+
+**制品**：EXE 20,606,570 B / SHA256 `ce068c4c77f6f0974787573d694e7fc5dfdcd496b80b3b026653db568b862502`；MCP ZIP 36,433 B / `146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8`；SBOM 24,588 B / `b606dcaf479d1b2eeb98e11290c895d0e277bfd23a058b5507a53c981bea33bd`。完整清单在 dist/SHA256SUMS.txt，旧 EXE/SBOM/声明备份在主项目回滚目录。
+
+**验证与资源中断（如实）**：核心改动后完整 run-tests 19/19、pytest 261、前端 33+46；最终归档/探针通用化后 184 PS 语法、261 pytest、前端及行为断言均通过。随后整跑出现随机 PowerShell 初始化 OOM / 0x800705AF；Windows 事件 2004 同时指认 Minecraft Java、黑塔 TTS/ASR 提交内存，当前 E 盘页面文件 33GB 顶格，与当天“夸克白屏-E盘页面文件失效”记录一致。未杀现有服务、未改页面文件；目标定位14、心跳10、空action22、总线鉴权14均单独串行复跑通过。最后一次整跑记 18/19 + 缺项单跑通过，不伪写单次全绿。
+
+**实机**：新冻结 EXE `/api/health` = `version=v0.13.0, slot=v1.00, kernel_version=v0.13, kernel_alive=true, ready=true, frozen=true, port=18080`。两个 workflow YAML 解析通过；真实 UI 截图/视觉验收未取得。远端发布待用户选择同步路径。

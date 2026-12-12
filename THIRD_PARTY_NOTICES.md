@@ -14,11 +14,9 @@
 - 下文第一节的组件（KVRT / 卡巴斯基在线安装器 / Node.js）**既不入仓库、也不进 exe**，
   由应用在用户明确同意后从官方源下载到用户本机。
 
-> 更正记录（2026-11-14，开源合规审查）：本文件此前称「任何第三方程序都不随本项目打包产物分发」，
-> 与打包 spec 中 `collect_all('uvicorn' / 'webview' / 'pythonnet' / 'clr_loader')` 的事实不符，
-> 也导致原第二节只列 7 个组件、遗漏 lock 中的 37 个包。2026-11-24 又补入 lock 未列、
-> 但打包实际收集的 `pywebview`，总数为 38。现按 Apache-2.0 §4(a)(c)
-> 及各依赖许可「分发时保留版权与许可声明」的要求如实更正。
+> 维护记录（2026-12-12）：第二节 Python 包表、逐包许可证与 SBOM 统一由生成器按实装环境更新；
+> 生成器同时检查 lock 漂移、缺失附件和过期许可证文件，避免新依赖仍沿用旧清单。
+> 按 Apache-2.0 §4(a)(c) 及各依赖许可要求，分发时保留版权与许可声明。
 
 ---
 
@@ -76,57 +74,57 @@
 | psutil | BSD 3-Clause License | 进程 / 系统信息读取 |
 | pywebview | BSD 3-Clause License | 桌面窗口容器（承载 WebView2） |
 
-### 2.2 Python 包全量清单（38 项）
+### 2.2 Python 包全量清单（41 项）
 
-下表为本机 `.venv` 中 `importlib.metadata` 的实测结果，覆盖 `requirements.lock.txt` 的 37 项，
-并补入 lock 未列、但打包脚本实际收集的 `pywebview`。逐包许可证全文、来源与 SHA256
-见 [`LICENSES/`](LICENSES/README.md)，机器可读清单见 [`SBOM.cdx.json`](SBOM.cdx.json)。
+下表由 `tools/generate_license_bundle.py` 按本机 `.venv` 的 `importlib.metadata` 实测结果生成。
+逐包许可证全文、来源与 SHA256 见 [`LICENSES/`](LICENSES/README.md)，机器可读清单见
+[`SBOM.cdx.json`](SBOM.cdx.json)。
 
-> 版本口径：本表按**本机实际打包环境**记录。当前 `.venv` 与 `requirements.lock.txt` 有 5 处
-> 版本漂移（annotated-doc / click / fastapi / pyinstaller-hooks-contrib / ruff），
-> 已在 `LICENSES/README.md` 如实列出；重新打包前应先对齐环境，不能用 lock 的理想版本冒充产物版本。
+> 当前实装环境与 `requirements.lock.txt` 完全一致，无版本漂移。
 
 | 包 | 版本 | 许可证 |
 |---|---|---|
 | altgraph | 0.17.5 | MIT |
-| annotated-doc | 0.0.5 | MIT |
+| annotated-doc | 0.0.7 | MIT |
 | annotated-types | 0.8.0 | MIT |
 | anyio | 4.16.0 | MIT |
-| bottle | 0.13.4 | MIT |
-| certifi | 2026.10.23 | MPL-2.0 |
+| bottle | 0.13.5 | MIT |
+| certifi | 2026.11.20 | MPL-2.0 |
 | cffi | 2.1.1 | MIT-0 |
-| click | 8.5.0 | BSD-3-Clause |
+| click | 8.5.1 | BSD-3-Clause |
 | clr_loader | 0.3.1 | MIT |
 | colorama | 0.4.6 | BSD-3-Clause |
-| fastapi | 0.162.0 | MIT |
+| fastapi | 0.168.0 | MIT |
 | h11 | 0.16.0 | MIT |
 | httpcore | 1.0.9 | BSD-3-Clause |
-| httpx | 0.28.1 | BSD-3-Clause |
-| idna | 3.20 | BSD-3-Clause |
+| httpcore2 | 2.18.1 | BSD-3-Clause |
+| httpx | 0.29.0 | BSD-3-Clause |
+| httpx2 | 2.18.1 | BSD-3-Clause |
+| idna | 3.22 | BSD-3-Clause |
 | iniconfig | 2.3.1 | MIT |
-| opentelemetry-api | 1.45.2 | Apache-2.0 |
-| packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |
+| opentelemetry-api | 1.46.1 | Apache-2.0 |
+| packaging | 26.4 | Apache-2.0 OR BSD-2-Clause |
 | pefile | 2024.8.26 | MIT |
 | pluggy | 1.7.0 | MIT |
-| proxy_tools | 0.1.0 | BSD-2-Clause（PyPI 元数据误写 MIT，以上游 LICENSE 正文为准） |
+| proxy_tools | 0.1.0 | BSD-2-Clause（PyPI 元数据写 MIT，以上游 LICENSE 正文为准） |
 | psutil | 7.2.2 | BSD-3-Clause |
 | pycparser | 3.12 | BSD-3-Clause |
-| pydantic | 2.14.2 | MIT |
-| pydantic_core | 2.50.2 | MIT |
+| pydantic | 2.14.4 | MIT |
+| pydantic_core | 2.50.5 | MIT |
 | Pygments | 2.21.0 | BSD-2-Clause |
 | pyinstaller | 6.22.3 | GPL-2.0-or-later WITH Bootloader-exception（见第三节） |
-| pyinstaller-hooks-contrib | 2026.9 | Apache-2.0 |
+| pyinstaller-hooks-contrib | 2026.11 | Apache-2.0 |
 | pytest | 9.2.0 | MIT |
 | pythonnet | 3.2.1 | MIT |
 | pywebview | 6.2.1 | BSD-3-Clause |
 | pywin32-ctypes | 0.2.3 | BSD-3-Clause |
-| ruff | 0.17.3 | MIT |
+| ruff | 0.17.7 | MIT |
 | setuptools | 84.2.1 | MIT |
 | starlette | 1.10.0 | BSD-3-Clause |
-| typing-inspection | 0.4.5 | MIT |
+| truststore | 0.10.5 | MIT |
 | typing_extensions | 4.16.0 | PSF-2.0 |
-| uvicorn | 0.54.0 | BSD-3-Clause |
-
+| typing-inspection | 0.4.5 | MIT |
+| uvicorn | 0.56.0 | BSD-3-Clause |
 ## 三、构建工具（仅开发时使用，不进入运行产物）
 
 | 组件 | 许可 | 本项目使用方式 |

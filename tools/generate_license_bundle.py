@@ -24,12 +24,13 @@ import sys
 import uuid
 from importlib import metadata
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 LICENSE_DIR = ROOT / "LICENSES"
 SBOM_PATH = ROOT / "SBOM.cdx.json"
+NOTICES_PATH = ROOT / "THIRD_PARTY_NOTICES.md"
 INDEX_PATH = LICENSE_DIR / "index.json"
 
 SKIP = {"pip"}
@@ -50,7 +51,9 @@ SPDX = {
     "fastapi": "MIT",
     "h11": "MIT",
     "httpcore": "BSD-3-Clause",
+    "httpcore2": "BSD-3-Clause",
     "httpx": "BSD-3-Clause",
+    "httpx2": "BSD-3-Clause",
     "idna": "BSD-3-Clause",
     "iniconfig": "MIT",
     "opentelemetry-api": "Apache-2.0",
@@ -72,6 +75,7 @@ SPDX = {
     "ruff": "MIT",
     "setuptools": "MIT",
     "starlette": "BSD-3-Clause",
+    "truststore": "MIT",
     "typing-inspection": "MIT",
     "typing-extensions": "PSF-2.0",
     "uvicorn": "BSD-3-Clause",
@@ -325,7 +329,40 @@ def render_readme(index: dict) -> str:
     return "\n".join(lines)
 
 
+def render_notices(index: dict) -> str:
+    """Refresh only the generated Python package section; preserve legal notes around it."""
+    lines = [
+        f"### 2.2 Python 包全量清单（{index['package_count']} 项）",
+        "",
+        "下表由 `tools/generate_license_bundle.py` 按本机 `.venv` 的 `importlib.metadata` 实测结果生成。",
+        "逐包许可证全文、来源与 SHA256 见 [`LICENSES/`](LICENSES/README.md)，机器可读清单见",
+        "[`SBOM.cdx.json`](SBOM.cdx.json)。",
+        "",
+    ]
+    if index["lock_drift"] or index["missing_in_lock"] or index["extra_in_lock"]:
+        lines += ["> 当前实装环境与 lock 存在差异；生成器已拒绝发布，先对齐依赖再打包。", ""]
+    else:
+        lines += ["> 当前实装环境与 `requirements.lock.txt` 完全一致，无版本漂移。", ""]
+    lines += ["| 包 | 版本 | 许可证 |", "|---|---|---|"]
+    for package in index["packages"]:
+        spdx = package["spdx"]
+        if package["normalized"] == "proxy-tools":
+            spdx += "（PyPI 元数据写 MIT，以上游 LICENSE 正文为准）"
+        elif package["normalized"] == "pyinstaller":
+            spdx += "（见第三节）"
+        lines.append(f"| {package['name']} | {package['version']} | {spdx} |")
+    lines.append("")
+    section = "\n".join(lines)
+    current = NOTICES_PATH.read_text(encoding="utf-8-sig") if NOTICES_PATH.exists() else ""
+    pattern = r"### 2\.2 Python 包全量清单.*?(?=## 三、)"
+    if not re.search(pattern, current, flags=re.S):
+        raise SystemExit("THIRD_PARTY_NOTICES.md 缺少可更新的 2.2 节边界")
+    return re.sub(pattern, lambda _m: section, current, flags=re.S)
+
+
 def build_sbom(index: dict) -> dict:
+    release = json.loads((ROOT / "product/v1.00/app/VERSION.json").read_text(encoding="utf-8-sig"))["release"]
+    public_version = release.removeprefix("v")
     comps = []
     for p in index["packages"]:
         lic = p["spdx"]
@@ -347,7 +384,8 @@ def build_sbom(index: dict) -> dict:
         })
     return {
         "bomFormat": "CycloneDX",
-        "specVersion": "1.5",
+        "specVersion": "1.7",
+        "$schema": "https://cyclonedx.org/schema/bom-1.7.schema.json",
         "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, 'powerfocus:' + ','.join(p['name'] + '@' + p['version'] for p in index['packages']))}",
         "version": 1,
         "metadata": {
@@ -355,9 +393,9 @@ def build_sbom(index: dict) -> dict:
             "tools": {"components": [{"type": "application", "name": "PowerFocus license-bundle-generator", "version": "1.0"}]},
             "component": {
                 "type": "application",
-                "bom-ref": "pkg:generic/powerfocus@1.00",
+                "bom-ref": f"pkg:generic/powerfocus@{public_version}",
                 "name": "PowerFocus",
-                "version": "1.00",
+                "version": public_version,
                 "licenses": [{"license": {"id": "Apache-2.0"}}],
             },
         },
@@ -371,31 +409,46 @@ def main() -> int:
     args = ap.parse_args()
 
     index, packages = build_index(check_only=args.check)
+    expected_files = {f"{p['normalized']}-{p['version']}.txt" for p in packages}
     if args.check:
         problems = []
         if not LICENSE_DIR.exists():
             problems.append("LICENSES 目录不存在")
         if not SBOM_PATH.exists():
             problems.append("SBOM.cdx.json 不存在")
+        if not NOTICES_PATH.exists():
+            problems.append("THIRD_PARTY_NOTICES.md 不存在")
         for p in index["packages"]:
             target = LICENSE_DIR / f"{p['normalized']}-{p['version']}.txt"
             if not target.exists():
                 problems.append(f"缺少 {target.name}")
+        if LICENSE_DIR.exists():
+            stale = sorted(p.name for p in LICENSE_DIR.glob("*.txt") if p.name not in expected_files)
+            problems.extend(f"过期许可证文件 {name}" for name in stale)
+        problems.extend(f"依赖版本漂移 {row['name']}: lock={row['locked']} installed={row['installed']}" for row in index["lock_drift"])
+        problems.extend(f"lock 缺少 {name}" for name in index["missing_in_lock"])
+        problems.extend(f"lock 含未安装项 {name}" for name in index["extra_in_lock"])
+        if NOTICES_PATH.exists() and render_notices(index) != NOTICES_PATH.read_text(encoding="utf-8-sig"):
+            problems.append("THIRD_PARTY_NOTICES.md 的 2.2 节不是当前依赖清单")
         if problems:
             print("LICENSE_CHECK=FAIL")
             for x in problems:
                 print(" -", x)
             return 1
-        print(f"LICENSE_CHECK=PASS packages={index['package_count']} drift={len(index['lock_drift'])}")
+        print(f"LICENSE_CHECK=PASS packages={index['package_count']} drift=0 stale=0")
         return 0
 
     LICENSE_DIR.mkdir(parents=True, exist_ok=True)
     for p in packages:
         (LICENSE_DIR / f"{p['normalized']}-{p['version']}.txt").write_text(
             render_package(p), encoding="utf-8", newline="\n")
+    for old in LICENSE_DIR.glob("*.txt"):
+        if old.name not in expected_files:
+            old.unlink()
     (LICENSE_DIR / "README.md").write_text(render_readme(index), encoding="utf-8", newline="\n")
     INDEX_PATH.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     SBOM_PATH.write_text(json.dumps(build_sbom(index), ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    NOTICES_PATH.write_text(render_notices(index), encoding="utf-8", newline="\n")
     print(f"LICENSES packages={index['package_count']} drift={len(index['lock_drift'])}")
     for row in index["lock_drift"]:
         print(f"DRIFT {row['name']}: lock={row['locked']} installed={row['installed']}")

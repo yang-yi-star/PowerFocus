@@ -1,16 +1,16 @@
 PowerFocus 第三方许可证全文
 ==============================================================================
 Package: certifi
-Version: 2026.10.23
+Version: 2026.11.20
 SPDX-License-Identifier: MPL-2.0
 Declared metadata: MPL-2.0
 
 License source(s):
-  - .venv\Lib\site-packages\certifi-2026.10.23.dist-info\licenses\LICENSE  sha256=e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7  bytes=989
+  - .venv\Lib\site-packages\certifi-2026.11.20.dist-info\licenses\LICENSE  sha256=e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7  bytes=989
 
 License text:
 
------ .venv\Lib\site-packages\certifi-2026.10.23.dist-info\licenses\LICENSE -----
+----- .venv\Lib\site-packages\certifi-2026.11.20.dist-info\licenses\LICENSE -----
 This package contains a modified version of ca-bundle.crt:
 
 ca-bundle.crt -- Bundle of CA Root Certificates

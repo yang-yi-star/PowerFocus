@@ -2,14 +2,18 @@
 # 统一内存接线 — 真跑验证（不做 mock）
 # 用法：pwsh -NoProfile -File tools\test-unified-plan.ps1
 #
-# 验证目标：把仓库根 `统一内存模式.ps1` 的层分配算法接进 v0.11 内核后，
+# 验证目标：仓库根统一内存算法接入 versions/current.json 指向的内核后，
 #          四个函数在真实机器上是否给出与手算一致的答案。
 # ============================================================
 
 $ErrorActionPreference = 'Stop'
 
-$Kernel = 'E:\PowerFocus\versions\v0.11\电脑算力调度中心_v0.11.ps1'
-$Model  = 'E:\Model_Zone\Qwen3.8-27B-UD-Q4_K_M\Qwen3.8-27B-UD-Q4_K_M.gguf'
+$Root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'Resolve-CurrentKernel.ps1')
+. (Join-Path $PSScriptRoot 'Resolve-InferenceEngine.ps1')
+$Kernel = Resolve-PowerFocusKernelEntry -Root $Root
+$Model = Resolve-PowerFocusModelPath -Root $Root
+if (-not $Model) { throw '请在 inference.local.json 配置 default_model_path，或设置 POWERFOCUS_MODEL_PATH。' }
 
 if (-not (Test-Path -LiteralPath $Kernel)) { throw "内核不存在: $Kernel" }
 

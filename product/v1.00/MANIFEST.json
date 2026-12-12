@@ -19,7 +19,7 @@
     "app\\main.py": "桌面入口：拉起服务、确保内核在线、创建 WebView2 窗口",
     "app\\server.py": "本地后端：快照采集（原生 API）、命令总线转发、自然语言解析、对话代理、安全态势与自检接口",
     "app\\security.py": "安全层：Host 白名单、Origin/Sec-Fetch 校验、恒定时间鉴权、滑动窗口限流、认证熔断、请求体上限、安全响应头、审计日志、DPAPI 凭据库",
-    "app\\web\\index.html": "界面骨架：七页导航（总览/进程/场景/模型与对话/安全态势/设置/日志），无内联脚本与内联样式",
+    "app\\web\\index.html": "界面骨架：4 个一级入口（首页/调度/模型/安全）+ 默认收起的维护组（组件自检/运行日志/设置/关于与更新），场景并入调度页，无内联脚本与内联样式",
     "app\\web\\style.css": "界面样式：深色任务控制台主题，CSS 变量 + grid 布局",
     "app\\web\\app.js": "界面逻辑：令牌注入、增量渲染进程表、SSE 对话、安全态势与设置页，全部 textContent 渲染（无 innerHTML）",
     "build\\build.ps1": "PyInstaller 打包脚本",
@@ -117,26 +117,26 @@
     "date": "2026-12-13",
     "status": "passed_with_release_and_ui_boundaries",
     "checks": [
-      "完整 tests/run-tests.ps1：PASS 19 / FAIL 0；185 个 PowerShell 语法、273 项 pytest、前端 35+46 项及其余行为组全部通过。",
-      "显式 -UpdaterIntegration 整跑：PASS 20 / FAIL 0；通过生产 prepare_apply 交接完成真实进程级正常升级与坏新版自动回滚。",
-      "正常升级实测 v0.1.0/old → v0.2.0/new，更新器退出码 0；坏新版退出码 23 后 rolled_back=true、rollback_healthy=true，旧 EXE/附件恢复并重新上线。",
-      "最终冻结 EXE 实机健康：version=v0.13.0 slot=v1.00 kernel=v0.13 ready=true kernel_alive=true frozen=true；测试后进程已清理。",
+      "完整 tests/run-tests.ps1：PASS 19 / FAIL 0；185 个 PowerShell 语法、273 项 pytest、前端 36+46 项及其余行为组全部通过。",
+      "界面重构（4 主项 + 维护折叠组、场景并入调度）后重新构建并实机启动：/api/health = v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true，服务端返回的页面已含新导航与新节点。",
+      "同一服务端页面在 Chromium 中逐页渲染并截图核对：首页（仪表数字、TOP8 对齐、建议下一步）、调度（场景卡片 + 进程表）、模型（OpenAI 兼容端点）、安全（防护基线 10 行不再裁切）、设置（表单两列布局）、关于（维护组自动展开 + 徽章）。",
+      "本轮同时修掉三个既有界面缺陷：页头 CPU/内存数字从不更新（只动进度条）、TOP8 网格 4 列配 3 个子元素导致名称与数值重叠、面板在纵向 flex 中被压扁导致正文被裁。",
+      "显式 -UpdaterIntegration 整跑沿用上一轮结论：PASS 20 / FAIL 0；进程级正常升级与坏新版回滚证据保留在测试目录。",
       "最终构建同一命令生成 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证和 SHA256SUMS；发布门禁验证 dist EXE 与更新包内 EXE 同哈希。",
       "MCP 元数据 0.13.0；默认只读工具实测 12 个；MCP ZIP 版本与缓存卫生经发布门禁复核。",
-      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。",
-      "真实 /api/update-check 已访问 GitHub：当前仓库暂无正式 Release，返回 checked=true、update_available=false，不伪造可更新状态。"
+      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。"
     ]
   },
   "artifacts": {
     "exe": {
       "file": "dist/电脑算力调度中心.exe",
-      "bytes": 20627445,
-      "sha256": "3758959b2c2e905bfe60e6a819f8668195b737818e21e9507447b8984d0de81f"
+      "bytes": 20631116,
+      "sha256": "9d3f094ba059bbbffc514488207700b973efb21ddb6fba55593329be9876e3bb"
     },
     "update_zip": {
       "file": "dist/PowerFocus-v0.13.0-win-x64.zip",
-      "bytes": 20481367,
-      "sha256": "9e4209912af045fb6b74d0df6c2f06bfce0d991d8bd6fd7ad7a21718b4cdb891"
+      "bytes": 20485546,
+      "sha256": "c557457a54afed456cf497d12661123e93fbeea9565fa16a247a26c6b935bdd3"
     },
     "mcp_zip": {
       "file": "dist/PowerFocus-MCP-v0.13.0.zip",
@@ -146,16 +146,16 @@
     "sbom": {
       "file": "dist/SBOM.cdx.json",
       "bytes": 24588,
-      "sha256": "2f76fb6466d60ba8cc3a0de462d5fa7941d96435c40dee54cdee58bd3d499c6a",
+      "sha256": "fb2ead321e473a69c98337b31f56a6d883a2c97d54ddbc950975f096c191bae8",
       "specVersion": "1.7",
       "packages": 41
     }
   },
   "limitations": [
-    "真实主桌面连接未建立，关于页截图与视觉验收仍未取得；本结论不把 DOM/API 自动化冒充界面视觉验收。",
+    "WebView2 宿主窗口的截图仍为黑屏：本次在真实主桌面接管后多次截图均无可视画面，未取得宿主窗口的有效截图。界面验收因此改为对同一服务端页面做 Chromium 渲染截图，不以浏览器截图冒充宿主窗口截图。",
     "真实 GitHub Release 到本机正式 EXE 的在线升级尚未发生：当前仓库暂无正式 Release。进程级证据来自真实 EXE、真实 HTTP 与隔离伪 Release 数据。",
     "EXE 尚未配置 Authenticode 发布者签名；当前为 GitHub 官方摘要、SHA-256 与包内清单完整性校验。",
-    "llama.cpp 保持 b12032；自动调参与全模型重测属于后续功能版本。",
+    "llama.cpp 保持 b12032；KV 缓存量化、Flash Attention 开关与按模型加载档案仍是后续功能版本，未实装。",
     "GitHub 推送、PR、tag、Actions 与 Release 仍待远端执行和核验。"
   ]
 }

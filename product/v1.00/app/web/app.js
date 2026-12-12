@@ -79,6 +79,56 @@
   }
 
   /* 主题切换（v3：浅色/深色双主题；theme-init.js 已在渲染前设置初始值） */
+  /* 维护组折叠：低频页面默认收进后台，状态持久化 */
+  function setMaintOpen(open) {
+    const body = $('grp-maint-body');
+    const head = $('grp-maint');
+    if (!body || !head) return;
+    body.hidden = !open;
+    head.classList.toggle('open', open);
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    try { localStorage.setItem('pf_maint', open ? '1' : ''); } catch (_) { /* 隐私模式忽略 */ }
+  }
+
+  function restoreMaint() {
+    let v = '';
+    try { v = localStorage.getItem('pf_maint') || ''; } catch (_) { /* ignore */ }
+    setMaintOpen(v === '1');
+  }
+
+  /* 首页「建议下一步」：有事给一条可直接点的动作，没事就明说不用管。
+     每秒轮询会重进这里，因此按内容签名去重，避免抢焦点与闪烁。 */
+  let adviceSig = '';
+  function renderAdvice(d) {
+    const box = $('ov-advice');
+    if (!box) return;
+    const mem = Number(d.mem_percent || 0);
+    const loaded = (d.model_loaded || []).length;
+    const items = [];
+    if (!d.kernel_alive) items.push({ key: 'kernel', text: '内核离线：调度指令暂不可用', go: 'bootstrap' });
+    if (mem >= 90) items.push({ key: 'trim', text: '内存 ' + fmt(mem, 0) + '%：可回收后台工作集', cmd: 'trim_memory' });
+    if (!loaded) items.push({ key: 'model', text: '还没有载入本地模型', go: 'models' });
+    const sig = items.map((i) => i.key + i.text).join('|') || 'ok';
+    if (sig === adviceSig) return;
+    adviceSig = sig;
+    box.textContent = '';
+    box.appendChild(el('span', { class: 'adv-label', text: '建议下一步' }));
+    if (!items.length) {
+      box.appendChild(el('span', { class: 'adv-item ok', text: '状态正常，不需要额外操作' }));
+      return;
+    }
+    for (const it of items.slice(0, 3)) {
+      box.appendChild(el('button', {
+        class: 'adv-item',
+        text: it.text,
+        onclick: () => {
+          if (it.go) switchView(it.go);
+          else guard(runCommand(it.cmd, {}), '已提交');
+        }
+      }));
+    }
+  }
+
   function toggleTheme() {
     const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
     const next = cur === 'dark' ? 'light' : 'dark';
@@ -86,9 +136,11 @@
     try { localStorage.setItem('pf_theme', next); } catch (_) { /* 隐私模式忽略 */ }
   }
 
-  /* 键盘：1-8 切换视图、[ 折叠侧栏；输入控件聚焦或弹窗打开时不劫持 */
-  const VIEW_ORDER = ['overview', 'processes', 'scenes', 'models',
-    'security', 'bootstrap', 'settings', 'logs', 'about'];
+  /* 键盘：1-8 切换视图、[ 折叠侧栏；输入控件聚焦或弹窗打开时不劫持。
+     v0.13.0 起一级导航收敛为 4 主项 + 维护组，数字键按导航可见顺序编号。 */
+  const VIEW_ORDER = ['overview', 'processes', 'models', 'security',
+    'bootstrap', 'logs', 'settings', 'about'];
+  const MAINT_VIEWS = ['bootstrap', 'logs', 'settings', 'about'];
   function onKeydown(e) {
     const t = e.target;
     if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
@@ -201,7 +253,16 @@
     for (const v of document.querySelectorAll('.view')) {
       v.classList.toggle('active', v.dataset.view === name);
     }
-    if (name === 'scenes' && !sceneLoaded) loadScenes();
+    /* 维护组默认收起：进到组内页面时自动展开，离开时保持用户选择 */
+    if (MAINT_VIEWS.indexOf(name) >= 0) setMaintOpen(true);
+    /* 深链接：#models 这类地址可以直接落到对应页面，方便脚本截图与用户收藏 */
+    try {
+      if (typeof location !== 'undefined' && typeof history !== 'undefined'
+          && location.hash !== '#' + name) {
+        history.replaceState(null, '', '#' + name);
+      }
+    } catch (_) { /* file:// 或受限环境下忽略 */ }
+    if (name === 'processes' && !sceneLoaded) loadScenes();
     if (name === 'models') refreshModels();
     if (name === 'security') { refreshSecurity(); if (!scanLoaded) refreshScan(); }
     if (name === 'bootstrap' && !bootstrapLoaded) loadBootstrap();
@@ -217,13 +278,20 @@
     const cpu = Number(d.cpu || 0);
     const mem = Number(d.mem_percent || 0);
 
-    /* gauge 阈值变色（calm：紧张才把注意力拉过来） */
+    /* gauge 阈值变色（calm：紧张才把注意力拉过来）——数字与进度条必须同时更新，
+       否则会出现「条在动、数字还停在 -- 」的死读数 */
     const trackFor = (v) => v >= 95 ? ' danger' : v >= 85 ? ' warn' : '';
     const numFor = (v) => v >= 95 ? ' danger' : v >= 85 ? ' warn' : '';
-    $('cpu-num').className = 'num' + numFor(cpu);
+    const cpuNum = $('cpu-num');
+    cpuNum.className = 'num' + numFor(cpu);
+    cpuNum.textContent = fmt(cpu);
+    cpuNum.appendChild(el('small', { text: '%' }));
     $('cpu-bar').parentElement.className = 'track cpu' + trackFor(cpu);
     $('cpu-bar').style.width = Math.min(cpu, 100) + '%';
-    $('mem-num').className = 'num' + numFor(mem);
+    const memNum = $('mem-num');
+    memNum.className = 'num' + numFor(mem);
+    memNum.textContent = fmt(mem);
+    memNum.appendChild(el('small', { text: '%' }));
     $('mem-bar').parentElement.className = 'track mem' + trackFor(mem);
     $('mem-bar').style.width = Math.min(mem, 100) + '%';
 
@@ -279,7 +347,7 @@
       status.textContent = '本地模型已载入';
     } else {
       dot.className = 'dot warn';
-      status.textContent = '本地模型未载入，可在「模型与对话」页启动';
+      status.textContent = '本地模型未载入，可在「模型」页启动';
     }
   }
 
@@ -290,18 +358,20 @@
     const items = [];
     if (!d.kernel_alive) items.push(['bad', '内核未响应，调度指令不可用']);
     if (Number(d.mem_percent || 0) >= 95) items.push(['warn', '内存紧张（' + fmt(d.mem_percent) + '%），建议「清理内存」或回收后台进程']);
-    else if (Number(d.cpu || 0) >= 95) items.push(['warn', 'CPU 持续饱和（' + fmt(d.cpu) + '%），可在「进程」视图聚焦关键应用']);
+    else if (Number(d.cpu || 0) >= 95) items.push(['warn', 'CPU 持续饱和（' + fmt(d.cpu) + '%），可在「调度」视图聚焦关键应用']);
     if (items.length) {
       box.className = 'verdict ' + items[0][0];
       txt.textContent = '';
       txt.appendChild(el('b', { text: '需要处理：' }));
       txt.appendChild(document.createTextNode(items.map((x) => x[1]).join('；')));
+      renderAdvice(d);
       return;
     }
     box.className = 'verdict ok';
     txt.textContent = '';
     txt.appendChild(el('b', { text: '一切正常' }));
     txt.appendChild(document.createTextNode(' · 无需操作。异常发生时会在这里给出可执行建议。'));
+    renderAdvice(d);
   }
 
   function renderTop(d) {
@@ -715,8 +785,9 @@
         .filter((x) => x && x !== '--').join('\n');
       box.appendChild(el('div', { class: 'check' },
         el('span', { class: 'badge ' + badge[st][0], text: badge[st][1] }),
-        el('span', { class: 't', text: txt(c.title) + '：' + txt(c.value) }),
-        el('span', { class: 'd', text: detail })));
+        el('div', { class: 'grow' },
+          el('span', { class: 't', text: txt(c.title) + '：' + txt(c.value) }),
+          el('span', { class: 'd', text: detail }))));
     }
     const ao = (p.app_outbound && typeof p.app_outbound === 'object' && !Array.isArray(p.app_outbound)) ? p.app_outbound : {};
     const ev = (ao.events && typeof ao.events === 'object' && !Array.isArray(ao.events)) ? ao.events : {};
@@ -1536,7 +1607,7 @@
   const ONBOARD_STEPS = [
     { title: '欢迎使用 PowerFocus', body: '这是一台跑在你本机的算力调度台：把有限的 CPU、内存和显存优先让给正在用的应用和本地模型。所有数据只走本机回环，不向外发送。' },
     { title: '选一个要保障的目标', body: '在「进程」页选中一个应用后，可以聚焦提速、回收内存或冻结后台；关键操作都会先二次确认。' },
-    { title: '接上你的本地模型', body: '在「模型与对话」页启动本地模型路由，显存与内存状态会摆到总览第一屏；没有本地模型时，它也能作为通用调度台使用。' },
+    { title: '接上你的本地模型', body: '在「模型」页启动本地模型路由，显存与内存状态会摆到总览第一屏；没有本地模型时，它也能作为通用调度台使用。' },
     { title: '安全与隐私基线', body: '「安全态势」页可以只读体检本机暴露面，按需一键收紧；每项改动都先记原值、可还原，并写入审计日志。' }
   ];
   let obIndex = 0;
@@ -1598,6 +1669,25 @@
     }
     const sbt = $('sb-toggle');
     if (sbt) sbt.addEventListener('click', toggleSidebar);
+    const gm = $('grp-maint');
+    if (gm) gm.addEventListener('click', () => {
+      const body = $('grp-maint-body');
+      setMaintOpen(!!(body && body.hidden));
+    });
+    const epCopy = $('ep-copy');
+    if (epCopy) epCopy.addEventListener('click', () => {
+      const url = (($('ep-url') && $('ep-url').textContent) || '').trim();
+      if (!url) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(
+          () => toast('已复制：' + url, 'ok'),
+          () => toast('复制失败，请手动选中地址', 'err'));
+      } else {
+        toast('当前环境不支持自动复制：' + url, 'err');
+      }
+    });
+    const footCheck = $('foot-check');
+    if (footCheck) footCheck.addEventListener('click', () => { switchView('about'); checkUpdate(); });
     const tht = $('theme-toggle');
     if (tht) tht.addEventListener('click', toggleTheme);
     document.addEventListener('keydown', onKeydown);
@@ -1760,7 +1850,11 @@
 
   async function boot() {
     restoreSidebar();
+    restoreMaint();
     bind();
+    api('/api/about', { timeout: 6000 })
+      .then((d) => { if (d && d.release) setText('foot-ver', d.release); })
+      .catch(() => { /* 版本读不到就保持 -- ，不影响使用 */ });
     skeleton($('ov-top'), 6);
     skeleton($('proc-body'), 10);
     /* 环境健康徽章：全齐时安静，缺失时侧栏亮琥珀点（水壶模式）——
@@ -1781,6 +1875,10 @@
     }
     schedulePoll();
     maybeOnboard(prefs);
+    try {
+      const h = String((typeof location !== 'undefined' && location.hash) || '').replace(/^#/, '');
+      if (VIEW_ORDER.indexOf(h) >= 0) switchView(h);
+    } catch (_) { /* 无 location 的环境直接忽略深链接 */ }
     logLine('控制台就绪');
   }
 

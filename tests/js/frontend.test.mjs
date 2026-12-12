@@ -175,6 +175,32 @@ test('E2 视图契约：VIEW_ORDER 与 index.html 的 data-view 一一对应', (
   assert.equal(navbtns, order.length, '导航按钮数量应与视图数量一致');
 });
 
+test('E2b 信息架构：4 个一级入口 + 维护折叠组，场景并入调度页', () => {
+  const navSection = HTML_SRC.slice(HTML_SRC.indexOf('<nav>'), HTML_SRC.indexOf('</nav>'));
+  const navViews = [...navSection.matchAll(/class="navbtn(?: active)?" data-view="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(navViews, ['overview', 'processes', 'models', 'security', 'bootstrap', 'logs', 'settings', 'about'],
+    '侧栏顺序即数字键顺序，改了要同步 VIEW_ORDER');
+  assert.ok(/id="grp-maint"/.test(navSection), '缺少维护组折叠按钮');
+  assert.ok(/id="grp-maint-body" hidden/.test(navSection), '维护组默认应收起（低频页面放后台）');
+  assert.ok(!/data-view="scenes"/.test(HTML_SRC), '场景不该再占一级页面');
+
+  // 场景卡片与进程表必须在同一个 section 里，否则切换视图会把场景面板漏在外面
+  const procStart = HTML_SRC.indexOf('<section class="view" data-view="processes">');
+  const procEnd = HTML_SRC.indexOf('<section class="view" data-view="models">');
+  assert.ok(procStart > 0 && procEnd > procStart, '找不到调度页 / 模型页的 section 边界');
+  const procBlock = HTML_SRC.slice(procStart, procEnd);
+  assert.ok(procBlock.includes('id="scene-list"'), '场景卡片应并入调度页');
+  assert.ok(procBlock.includes('id="proc-body"'), '调度页应保留进程表');
+
+  // 首页新增的「建议下一步」与页脚版本位必须存在，否则 JS 会静默失效
+  const ovStart = HTML_SRC.indexOf('data-view="overview"');
+  const ovBlock = HTML_SRC.slice(ovStart, procStart);
+  assert.ok(ovBlock.includes('id="ov-advice"'), '首页缺少建议下一步容器');
+  assert.ok(HTML_SRC.includes('id="foot-ver"'), '页脚缺少版本位');
+  assert.ok(HTML_SRC.includes('id="foot-check"'), '页脚缺少检查更新入口');
+  assert.ok(HTML_SRC.includes('id="ep-url"'), '模型页缺少 OpenAI 兼容端点地址');
+});
+
 test('E3 命令契约：前端 data-cmd 映射出的每个真命令，内核都必须有 case 分支', () => {
   const mapMatch = APP_SRC.match(/const map\s*=\s*\{([^}]+)\}/);
   assert.ok(mapMatch, '找不到命令映射表 map');

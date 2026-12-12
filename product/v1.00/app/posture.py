@@ -59,7 +59,7 @@ APP_HINTS = ("算力调度", "powerfocus")
 # 本应用会外联的去处——如实清单，与 server.py / versions/v0.13 的实际代码一致。
 # 每条都写清「什么时候才会发生」，没有一条是静默外联。
 APP_OUTBOUND_DECLARED = (
-    {"what": "和你配置的云模型对话", "host": "你在「模型与对话」里填的服务地址",
+    {"what": "和你配置的云模型对话", "host": "你在「模型」里填的服务地址",
      "when": "聊天目标选了「云端」时；注意：配过云密钥后默认就是云端", "kind": "chat_cloud"},
     {"what": "下载卡巴斯基 KVRT 扫描引擎", "host": "devbuilds.s.kaspersky-labs.com",
      "when": "你勾选同意 EULA 后的首次扫描", "kind": "scan"},
@@ -387,7 +387,7 @@ def check_chat_default(chat_default=None):
     if chat_default == "cloud":
         return _item("chatdefault", title, "warn", "云端",
                      "只要配置过云端密钥，对话默认就发给你填的云模型服务商，而不是本机。隐私默认值反了。",
-                     "在「模型与对话」把目标切到本地；P1 会把默认改为本地优先、云端需手选。", "mid")
+                     "在「模型」把目标切到本地；P1 会把默认改为本地优先、云端需手选。", "mid")
     if chat_default == "local":
         return _item("chatdefault", title, "ok", "本机", "对话默认不离开这台电脑。", "", "mid")
     return _item("chatdefault", title, "unknown", "--", "读取不到对话默认目标。", "", "mid")

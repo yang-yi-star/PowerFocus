@@ -38,6 +38,7 @@ import bus
 import temp_log
 import version
 import preferences
+import update_manager
 
 # pythonnet 预加载（2026-11-15 修复）：CLR 首次导入要花时间，若后台温度采集线程
 # 与 pywebview 的 winforms 后端在同一时刻各自首次 import clr，后到的一方会拿到
@@ -1434,32 +1435,85 @@ async def about():
     }
 
 
+_UPDATE_LOCK = asyncio.Lock()
+
+
+def _updater_script_path() -> Path:
+    if _frozen() and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS) / "updater.ps1"
+    return Path(__file__).resolve().parent / "updater.ps1"
+
+
+def _schedule_update_exit() -> None:
+    """先让 HTTP 响应返回，再退出主应用；外部 updater 已持有独立任务副本。"""
+    timer = threading.Timer(0.8, os._exit, args=(0,))
+    timer.daemon = True
+    timer.start()
+
+
 @app.get("/api/update-check")
 async def update_check():
-    """只对比 GitHub Release tag，不自动下载、不自动升级；网络失败如实回报。"""
+    """对比正式版本，并报告该 Release 是否具备可安装的受校验更新包。"""
     current = version.release_version()
-    api = "https://api.github.com/repos/%s/%s/releases/latest" % (version.REPO_OWNER, version.REPO_NAME)
-    try:
-        async with httpx.AsyncClient(timeout=4.0) as c:
-            r = await c.get(api, headers={"Accept": "application/vnd.github+json",
-                                          "User-Agent": "PowerFocus"})
-        if r.status_code == 404:
-            security.audit("update_check", checked="true", available="false", note="no-release")
-            return {"checked": True, "update_available": False, "current": current,
-                    "note": "仓库暂无正式 Release"}
-        if r.status_code != 200:
-            security.audit("update_check", checked="false", reason="http-%d" % r.status_code)
-            return {"checked": False, "current": current, "reason": "HTTP %d" % r.status_code}
-        data = r.json() or {}
-        latest = str(data.get("tag_name") or "").strip()
-        available = bool(latest) and latest != current and current != "dev"
-        security.audit("update_check", checked="true", available=str(available).lower())
-        return {"checked": True, "update_available": available, "current": current,
-                "latest": latest, "published_at": data.get("published_at") or "",
-                "url": data.get("html_url") or version.releases_url()}
-    except Exception as e:
-        security.audit("update_check", checked="false", reason=type(e).__name__)
-        return {"checked": False, "current": current, "reason": type(e).__name__}
+    result = await update_manager.check_latest(current, _frozen())
+    security.audit("update_check", checked=str(bool(result.get("checked"))).lower(),
+                   available=str(bool(result.get("update_available"))).lower(),
+                   installable=str(bool(result.get("installable"))).lower())
+    return result
+
+
+@app.get("/api/update/status")
+async def update_status():
+    result = update_manager.update_status()
+    result["current"] = version.release_version()
+    return result
+
+
+@app.post("/api/update/download")
+async def update_download(body: dict):
+    release = str((body or {}).get("release") or "").strip()
+    if _UPDATE_LOCK.locked():
+        raise HTTPException(409, "另一个更新任务正在进行")
+    async with _UPDATE_LOCK:
+        try:
+            result = await update_manager.download_release(release)
+        except update_manager.UpdateError as exc:
+            security.audit("update_download", ok="false", release=release,
+                           reason=type(exc).__name__)
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        security.audit("update_download", ok="true", release=release,
+                       bytes=str(result["bytes"]), cached=str(result["cached"]).lower())
+        return result
+
+
+@app.post("/api/update/apply")
+async def update_apply(body: dict, request: Request):
+    release = str((body or {}).get("release") or "").strip()
+    if not (body or {}).get("confirm"):
+        raise HTTPException(400, "安装并重启需要 confirm=true")
+    if not _frozen():
+        raise HTTPException(409, "源码运行请通过 Git 更新；自动安装仅用于打包 EXE")
+    if _UPDATE_LOCK.locked():
+        raise HTTPException(409, "另一个更新任务正在进行")
+    async with _UPDATE_LOCK:
+        try:
+            result = update_manager.prepare_apply(
+                release,
+                current_release=version.release_version(),
+                target_exe=Path(sys.executable),
+                updater_script=_updater_script_path(),
+                pwsh_exe=_pwsh(),
+                app_pid=update_manager.application_root_pid(),
+                port=int(request.url.port or 18080),
+            )
+        except update_manager.UpdateError as exc:
+            security.audit("update_apply", accepted="false", release=release,
+                           reason=type(exc).__name__)
+            raise HTTPException(exc.status_code, str(exc)) from exc
+        security.audit("update_apply", accepted="true", release=release,
+                       updater_pid=str(result["updater_pid"]))
+        _schedule_update_exit()
+        return result
 
 
 # ---------- 应用偏好 / 开机自启 ----------

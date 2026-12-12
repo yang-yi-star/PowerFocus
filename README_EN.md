@@ -66,6 +66,15 @@ Windows SmartScreen may warn because the binary is currently **unsigned**.
 If you build from source, compare the SHA256 published in
 [CHANGELOG.md](CHANGELOG.md) for the corresponding Release.
 
+Packaged builds can update from **Settings → About → Check for updates**. The updater
+only accepts a newer three-part SemVer Release from the fixed project repository. Its
+`PowerFocus-vX.Y.Z-win-x64.zip` asset must carry GitHub's official SHA-256 digest and
+pass package, manifest, executable, version and compliance-attachment checks. An
+external updater waits for the app to exit, keeps a backup, starts the new version and
+checks `/api/health`; failed launches roll back the executable and sidecar files.
+Hashes provide integrity verification, not Authenticode publisher authentication.
+Source checkouts continue to use Git.
+
 ## MCP Server (0.13.0)
 
 PowerFocus ships a **standalone MCP Server** under `mcp/` so other AI agents can

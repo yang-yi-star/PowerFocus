@@ -63,6 +63,9 @@ if (-not (Test-Path $Icon)) { throw "未找到图标：$Icon（由根目录 电�
 if (-not (Test-Path $Manifest)) { throw "未找到 manifest：$Manifest（应为 build\app.manifest）" }
 
 $webPath = Join-Path $Root 'app\web'
+$updaterPath = Join-Path $Root 'app\updater.ps1'
+if (-not (Test-Path -LiteralPath $webPath -PathType Container)) { throw "缺少前端资源目录：$webPath" }
+if (-not (Test-Path -LiteralPath $updaterPath -PathType Leaf)) { throw "缺少独立更新程序：$updaterPath" }
 # 2026-11-24（P1-1）：打包前按本机 .venv 重新生成第三方许可证包与 SBOM。
 # 许可证是分发物的一部分，生成失败即拒绝打包，不允许“exe 有、附件没有”。
 $VenvPy = Join-Path $Repo '.venv\Scripts\python.exe'
@@ -73,29 +76,16 @@ Write-Host "生成第三方许可证包与 SBOM..."
 & $VenvPy $LicenseGen
 if ($LASTEXITCODE -ne 0) { throw "许可证包生成失败，退出码 $LASTEXITCODE；拒绝打包" }
 
+# spec 是唯一 PyInstaller 构建定义：路径按 SPECPATH 推导，内核按 current.json 解析，
+# 不把开发机 E:\PowerFocus 或固定旧内核重新写回公开仓库。
+$SpecPath = Join-Path $Here '电脑算力调度中心.spec'
+if (-not (Test-Path -LiteralPath $SpecPath -PathType Leaf)) { throw "缺少 portable PyInstaller spec：$SpecPath" }
 $pyArgs = @(
     '--noconfirm',
     $(if ($Clean) { '--clean' } else { '--log-level=WARN' }),
-    '--onefile', '--windowed',
-    '--name', '电脑算力调度中心',
-    "--icon=$Icon",
-    '--manifest', $Manifest,
-    "--add-data=$webPath;web",
-    '--paths', $Repo,
-    '--paths', $ComponentDir,
-    '--hidden-import', 'app_paths',
-    '--hidden-import', 'dependency_bootstrap',
-    '--hidden-import', 'kvrt_bundle',
-    '--hidden-import', 'engine_adapters',
-    '--hidden-import', 'security_scan',
-    '--collect-all', 'uvicorn',
-    '--collect-all', 'webview',
-    '--collect-all', 'pythonnet',
-    '--collect-all', 'clr_loader',
     '--distpath', (Join-Path $Root 'dist'),
     '--workpath', (Join-Path $Root 'build\pyi'),
-    '--specpath', (Join-Path $Root 'build'),
-    (Join-Path $Root 'app\main.py')
+    $SpecPath
 )
 
 # 2026-11-14 修复：PyInstaller 会往 stderr 写 WARNING（如 webview.platforms.android 缺 android 模块），
@@ -136,4 +126,25 @@ New-Item -ItemType Directory -Path $LicDst -Force | Out-Null
 Get-ChildItem -LiteralPath $LicSrc -File | Copy-Item -Destination $LicDst -Force
 $licCount = (Get-ChildItem -LiteralPath $LicDst -File | Measure-Object).Count
 "许可证附件已复制：LICENSE / THIRD_PARTY_NOTICES.md / SBOM.cdx.json / LICENSES（$licCount 个文件）"
+# 自动更新不是单独下载一个裸 EXE：版本、许可证和 SBOM 必须同一包成套切换。
+$UpdatePackageGen = Join-Path $Repo 'tools\build_update_package.py'
+if (-not (Test-Path -LiteralPath $UpdatePackageGen -PathType Leaf)) { throw "缺少更新包生成器：$UpdatePackageGen" }
+& $VenvPy $UpdatePackageGen --dist $Dist
+if ($LASTEXITCODE -ne 0) { throw "自动更新包生成失败，退出码 $LASTEXITCODE" }
+$UpdateZip = Join-Path $Dist "PowerFocus-$ReleaseTag-win-x64.zip"
+if (-not (Test-Path -LiteralPath $UpdateZip -PathType Leaf)) { throw "自动更新包未生成：$UpdateZip" }
+# 同一次构建生成 MCP ZIP，避免 dist 中主程序与 MCP 来自不同工作区快照。
+$McpPackageGen = Join-Path $Repo 'tools\build_mcp_package.py'
+if (-not (Test-Path -LiteralPath $McpPackageGen -PathType Leaf)) { throw "缺少 MCP 打包器：$McpPackageGen" }
+& $VenvPy $McpPackageGen --output-dir $Dist
+if ($LASTEXITCODE -ne 0) { throw "MCP ZIP 生成失败，退出码 $LASTEXITCODE" }
+$McpZip = Join-Path $Dist "PowerFocus-MCP-$ReleaseTag.zip"
+if (-not (Test-Path -LiteralPath $McpZip -PathType Leaf)) { throw "MCP ZIP 未生成：$McpZip" }
+$ChecksumFiles = @($out, $UpdateZip, $McpZip) + @('VERSION.json', 'SBOM.cdx.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md' | ForEach-Object { Join-Path $Dist $_ })
+$ChecksumLines = foreach ($file in $ChecksumFiles) {
+    $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path -Leaf $file)"
+}
+$ChecksumLines | Set-Content -LiteralPath (Join-Path $Dist 'SHA256SUMS.txt') -Encoding utf8NoBOM
 "打包完成：$out ($([math]::Round((Get-Item $out).Length/1MB,1)) MB)"
+"自动更新包：$UpdateZip"

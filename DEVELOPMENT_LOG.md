@@ -1340,3 +1340,29 @@
 **验证与资源中断（如实）**：核心改动后完整 run-tests 19/19、pytest 261、前端 33+46；最终归档/探针通用化后 184 PS 语法、261 pytest、前端及行为断言均通过。随后整跑出现随机 PowerShell 初始化 OOM / 0x800705AF；Windows 事件 2004 同时指认 Minecraft Java、黑塔 TTS/ASR 提交内存，当前 E 盘页面文件 33GB 顶格，与当天“夸克白屏-E盘页面文件失效”记录一致。未杀现有服务、未改页面文件；目标定位14、心跳10、空action22、总线鉴权14均单独串行复跑通过。最后一次整跑记 18/19 + 缺项单跑通过，不伪写单次全绿。
 
 **实机**：新冻结 EXE `/api/health` = `version=v0.13.0, slot=v1.00, kernel_version=v0.13, kernel_alive=true, ready=true, frozen=true, port=18080`。两个 workflow YAML 解析通过；真实 UI 截图/视觉验收未取得。远端发布待用户选择同步路径。
+
+---
+
+## 2026-12-12 23:55 · v0.13.0 自动更新闭环轮（下载/校验/安装/重启/回滚）
+
+**参考与取舍**：只读对照 WorkBuddy 的外部更新组件与更新进度脚本、DSH 的 electron-updater generic 配置。保留 PowerFocus 单 EXE，不引入 Electron；采用 Python 管理固定 GitHub Release 与包校验，独立 PowerShell 管理退出后的替换、健康检查和回滚。
+
+**落地**：
+1. 新增 `update_manager.py` 与 `/api/update/status`、`/api/update/download`、`/api/update/apply`。严格 SemVer，只允许更高版本；网页不能提交 URL、路径或哈希。自动更新资产固定 `PowerFocus-vX.Y.Z-win-x64.zip`，必须有 GitHub 官方 SHA-256 digest。
+2. 下载、缓存复用和安装前均验证大小、SHA-256、ZIP 路径穿越/重复项/允许文件、包内清单、VERSION 与 EXE 哈希。安装只用于 frozen EXE，需显式确认；交接成功不冒充安装完成。
+3. 新增 `updater.ps1`：脚本和任务复制到 `%LOCALAPPDATA%\PowerFocus\v0.10\updates`，等待主程序退出，备份并替换 EXE、VERSION、许可证、声明、SBOM；新版真实 `/api/health` 和版本检查通过才成功，失败恢复旧版并再次验健康。
+4. 关于页新增下载安装、确认说明、操作锁与上次更新结果。构建同批生成 EXE、更新 ZIP、MCP ZIP、SBOM、许可证和 SHA256SUMS；CI/Release 与 `check_release.py --dist` 同步新门禁。
+5. `application_root_pid()` 在 onefile 冻结态仅选择 EXE 同路径的 bootloader 父进程，避免只等待 Python 子进程造成替换竞态。模型、私有配置、日志和 PowerShell 内核不由更新器覆盖。
+
+**当轮失败与纠正**：
+- 首轮直接脚本测试只停 bootloader，旧 Python 子进程仍回答旧版本并占用 EXE；改为对本轮应用根 PID 整树收尾。
+- 直接脚本双场景成功后，生产交接 r3 仍失败：`DETACHED_PROCESS` 使 pwsh 在建立日志前退出。改为 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`。
+- r4–r6 进一步定位到测试桩未把伪端口环境交给生产交接子进程；r7 修正后通过。关于 HTTP 访问日志导致超时的中间推测被已有源码否定并当轮撤回。
+- bootloader 根 PID 辅助函数初版漏 `import sys`，专项测试 2 红；当轮补齐后更新器 11/11，通过后才进入最终构建。
+- 所有失败证据目录保留，最终结论只引用 r10 的同一次完整成功运行。
+
+**最终验证**：`tests/run-tests.ps1 -UpdaterIntegration` 单次 `PASS 20 / FAIL 0 / 48.5s`：185 个 PowerShell 语法、273 pytest、前端 35+46、MCP 245 工具与所有行为组通过；生产 `prepare_apply` 真实进程级正常升级和坏新版回滚通过。PyInstaller spec 改为 `SPECPATH` 与 current.json 驱动，构建前后 spec 哈希不变，不再回写本机 E: 盘符或固定内核。最终 EXE 实机健康为 `v0.13.0 / v1.00 / v0.13 / ready=true / kernel_alive=true / frozen=true`，验证后进程已清理。Ruff、JS/PS 语法、许可证、依赖与发布门禁通过。
+
+**最终制品**：EXE 20,627,445 B / `3758959b2c2e905bfe60e6a819f8668195b737818e21e9507447b8984d0de81f`；更新 ZIP 20,481,367 B / `9e4209912af045fb6b74d0df6c2f06bfce0d991d8bd6fd7ad7a21718b4cdb891`；MCP ZIP 36,433 B / `146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8`；SBOM 24,588 B / `2f76fb6466d60ba8cc3a0de462d5fa7941d96435c40dee54cdee58bd3d499c6a`。
+
+**边界**：真实 `/api/update-check` 访问 GitHub 返回“仓库暂无正式 Release”，在线 Release 到本机 EXE 的升级尚未发生；Authenticode 发布者签名未配置；真实主桌面连接两次未建立，关于页视觉验收未取得。llama.cpp 保持 b12032，未做自动调参与模型全量重测。错误库新增 100 号专档。

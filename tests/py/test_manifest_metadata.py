@@ -55,3 +55,13 @@ def test_manifest_kernel_triplet_is_consistent() -> None:
     assert (kernel_dir / "MANIFEST.json").is_file(), (
         f"MANIFEST kernel_dir 缺少内核 MANIFEST.json：{kernel_dir}"
     )
+
+
+def test_pyinstaller_spec_is_portable_and_follows_current_kernel() -> None:
+    spec = (ROOT / "product" / "v1.00" / "build" / "电脑算力调度中心.spec").read_text(
+        encoding="utf-8-sig"
+    )
+    assert "E:/PowerFocus" not in spec and "E:\\PowerFocus" not in spec
+    assert "SPECPATH" in spec
+    assert 'REPO_DIR / "versions" / "current.json"' in spec
+    assert 'PRODUCT_DIR / "app" / "updater.ps1"' in spec

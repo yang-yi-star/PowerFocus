@@ -406,13 +406,15 @@
       <div class="body"><div class="kv" id="about-kv"><div class="k">加载中</div><div class="v">--</div></div></div>
     </div>
     <div class="panel">
-      <div class="head">更新检查<span class="sp"></span><span class="hint">只对比 GitHub Release，不自动下载、不自动升级</span></div>
+      <div class="head">应用更新<span class="sp"></span><span class="hint">GitHub Release · SHA-256 校验 · 自动备份与失败回滚</span></div>
       <div class="body">
         <div class="cmdbar">
           <button class="btn primary" id="about-check">检查更新</button>
-          <span class="hint" id="about-update-out">点击按钮向公开仓库查询一次最新 Release</span>
+          <button class="btn" id="about-update-action" hidden>下载并安装</button>
+          <span class="hint" id="about-update-out">点击按钮查询最新正式 Release</span>
         </div>
         <div class="out mt8" id="about-update-detail" hidden></div>
+        <div class="hint mt8" id="about-update-history"></div>
       </div>
     </div>
     <div class="panel">

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import re
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,6 +68,53 @@ def main() -> int:
                 errors.append(f"dist release={dist.get('release')!r}，期望 {release!r}")
             if dist.get("kernel_version") != current.get("version"):
                 errors.append("dist kernel_version 与当前内核指针不一致")
+
+        update_zip = ROOT / f"product/v1.00/dist/PowerFocus-{release}-win-x64.zip"
+        if not update_zip.is_file():
+            errors.append(f"缺少自动更新包：{update_zip.name}")
+        else:
+            try:
+                with zipfile.ZipFile(update_zip) as archive:
+                    names = {info.filename for info in archive.infolist() if not info.is_dir()}
+                    required = {"update-manifest.json", "PowerFocus.exe", "VERSION.json",
+                                "LICENSE", "THIRD_PARTY_NOTICES.md", "SBOM.cdx.json"}
+                    if not required.issubset(names):
+                        errors.append("自动更新包缺少主程序、清单或合规附件")
+                    else:
+                        update_manifest = json.loads(archive.read("update-manifest.json").decode("utf-8-sig"))
+                        if update_manifest.get("schema") != 1 or update_manifest.get("release") != release:
+                            errors.append("自动更新包清单 schema/release 不一致")
+                        actual = hashlib.sha256(archive.read("PowerFocus.exe")).hexdigest()
+                        if actual != update_manifest.get("application_sha256"):
+                            errors.append("自动更新包 EXE 与包内 SHA256 不一致")
+                        dist_exe = ROOT / "product/v1.00/dist/电脑算力调度中心.exe"
+                        if not dist_exe.is_file():
+                            errors.append("缺少待发布主程序 EXE")
+                        elif hashlib.sha256(dist_exe.read_bytes()).hexdigest() != actual:
+                            errors.append("dist 主程序与自动更新包内 EXE 不是同一构建")
+                    if not any(name.startswith("LICENSES/") and name.endswith(".txt") for name in names):
+                        errors.append("自动更新包未包含第三方许可证全文")
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                errors.append(f"自动更新包无法校验：{type(exc).__name__}")
+
+        mcp_zip = ROOT / f"product/v1.00/dist/PowerFocus-MCP-{release}.zip"
+        if not mcp_zip.is_file():
+            errors.append(f"缺少 MCP 发布包：{mcp_zip.name}")
+        else:
+            try:
+                with zipfile.ZipFile(mcp_zip) as archive:
+                    names = set(archive.namelist())
+                    required = {"mcp/VERSION.json", "mcp/README.md", "mcp/powerfocus_mcp/server.py"}
+                    if not required.issubset(names):
+                        errors.append("MCP 发布包缺少版本、说明或服务端")
+                    else:
+                        packaged = json.loads(archive.read("mcp/VERSION.json").decode("utf-8-sig"))
+                        if packaged.get("mcp_version") != version or packaged.get("target_app_version") != version:
+                            errors.append("MCP 发布包内版本与主应用不一致")
+                    if any("__pycache__" in name or name.endswith(".pyc") for name in names):
+                        errors.append("MCP 发布包含有 Python 缓存")
+            except (OSError, ValueError, zipfile.BadZipFile) as exc:
+                errors.append(f"MCP 发布包无法校验：{type(exc).__name__}")
 
     if args.check_installed:
         for req_file in ("requirements.txt", "requirements-dev.txt"):

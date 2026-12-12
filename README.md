@@ -116,7 +116,21 @@ python product\v1.00\app\main.py
 ```powershell
 python -m pip install -r requirements-dev.txt
 pwsh -NoProfile -File product\v1.00\build\build.ps1 -Clean -ReleaseTag v0.13.0
-# 产物：product\v1.00\dist\电脑算力调度中心.exe，同时生成 VERSION.json、SBOM 与许可证附件
+# 同批产物：独立 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证与 SHA256SUMS.txt
+```
+
+### 应用内自动更新（打包 EXE）
+
+- 在「设置 → 关于 → 检查更新」读取固定 GitHub 仓库的最新正式 Release；版本按 SemVer 三段数字比较，旧版本和同版本不会被当成升级。
+- 自动安装资产固定为 `PowerFocus-vX.Y.Z-win-x64.zip`。Release 必须提供 GitHub 官方 `sha256` 摘要；下载后还会校验 ZIP 结构、包内清单、EXE 哈希、版本和成套许可证/SBOM。
+- 用户确认后，应用先下载并验包，再把任务交给复制到 `%LOCALAPPDATA%\PowerFocus\v0.10\updates` 的独立更新程序。主程序退出后才替换文件，新版健康检查通过才算成功；失败会恢复旧 EXE 与附件并重新启动旧版。
+- 更新不覆盖模型、私有推理配置、日志或 PowerShell 内核。旧版备份与 `last-result.json` 保留在上述更新数据目录。
+- 源码运行继续用 Git 更新；旧 Release 缺少合格 ZIP 或官方摘要时只提供手动更新。当前 EXE 尚未配置 Authenticode 发布者签名，**SHA-256 完整性校验不等同于厂商签名验证**。
+
+进程级升级与坏新版回滚回归（会构建隔离伪 EXE，只操作指定空目录）：
+
+```powershell
+pwsh -NoProfile -File tests\run-tests.ps1 -UpdaterIntegration
 ```
 
 ## 版本机制

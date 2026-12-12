@@ -20,6 +20,9 @@
   let settingsLoaded = false;
   let prefsLoaded = false;
   let aboutLoaded = false;
+  let updateBusy = false;
+  let updateIntent = 0;
+  let pendingUpdate = null;
   let securityLoaded = false;
   let scanLoaded = false;
   let scanEngineReady = false;
@@ -1407,20 +1410,53 @@
         v.appendChild(el('a', { href: row[1], target: '_blank', rel: 'noopener noreferrer', text: row[1] }));
         links.appendChild(v);
       }
+      loadUpdateStatus();
     } catch (e) {
       aboutLoaded = false;
       toast('关于信息读取失败：' + e.message, 'err');
     }
   }
 
+  function renderUpdateControls() {
+    $('about-check').disabled = updateBusy;
+    $('about-update-action').disabled = updateBusy;
+  }
+
+  async function loadUpdateStatus() {
+    try {
+      const s = await api('/api/update/status');
+      if (!s.available || !s.result) return;
+      const r = s.result;
+      const history = $('about-update-history');
+      if (r.success && r.release === s.current) {
+        history.textContent = '上次更新成功：' + (r.previous_release || '--') + ' → ' + r.release + '；旧版备份已保留。';
+      } else if (!r.success) {
+        history.textContent = '上次更新未完成：' + (r.error || '未知原因') +
+          (r.rolled_back && r.rollback_healthy ? '；旧版已恢复并通过健康检查。' : '；请查看更新日志与备份。');
+      }
+    } catch (_) { /* 历史状态不可读不阻断关于页 */ }
+  }
+
+  function showReleaseLink(container, url) {
+    container.appendChild(document.createTextNode(' '));
+    container.appendChild(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: '打开发布页' }));
+  }
+
   async function checkUpdate() {
+    if (updateBusy) return;
+    updateBusy = true;
+    const intent = ++updateIntent;
+    pendingUpdate = null;
+    $('about-update-action').hidden = true;
+    renderUpdateControls();
     const out = $('about-update-out');
     const detail = $('about-update-detail');
     out.textContent = '正在查询公开 Release…';
     detail.hidden = true;
     detail.textContent = '';
     try {
-      const r = await api('/api/update-check', { timeout: 8000 });
+      const r = await api('/api/update-check', { timeout: 12000 });
+      if (intent !== updateIntent) return;
       if (!r.checked) {
         out.textContent = '未能完成检查：' + (r.reason || '网络不可用');
         return;
@@ -1428,16 +1464,71 @@
       if (r.update_available) {
         out.textContent = '发现新版本：' + r.latest + '（当前 ' + r.current + '）';
         detail.hidden = false;
-        detail.textContent = '发布时间：' + (r.published_at || '--') + '。本应用不会自动下载升级，请前往发布页手动获取。';
-        detail.appendChild(document.createTextNode(' '));
-        detail.appendChild(el('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer', text: '打开发布页' }));
+        detail.textContent = '发布时间：' + (r.published_at || '--') + '。';
+        if (r.installable) {
+          pendingUpdate = r;
+          $('about-update-action').hidden = false;
+          detail.appendChild(document.createTextNode(' 更新包 ' + (r.download_size / 1048576).toFixed(1) +
+            ' MB；下载后将复验 SHA-256，安装前自动备份旧版。'));
+        } else {
+          detail.appendChild(document.createTextNode(' ' + (r.install_reason || '该版本暂不支持自动安装。')));
+        }
+        showReleaseLink(detail, r.url);
       } else if (r.latest) {
         out.textContent = '已是最新版本（' + r.current + '）';
       } else {
         out.textContent = r.note || '仓库暂无正式 Release';
       }
     } catch (e) {
-      out.textContent = '检查失败：' + e.message;
+      if (intent === updateIntent) out.textContent = '检查失败：' + e.message;
+    } finally {
+      if (intent === updateIntent) {
+        updateBusy = false;
+        renderUpdateControls();
+      }
+    }
+  }
+
+  async function downloadAndInstall() {
+    if (updateBusy || !pendingUpdate) return;
+    const release = pendingUpdate.latest;
+    updateBusy = true;
+    const intent = ++updateIntent;
+    renderUpdateControls();
+    const out = $('about-update-out');
+    const detail = $('about-update-detail');
+    try {
+      const confirmed = await confirmDialog('安装 PowerFocus ' + release,
+        '将下载并校验官方 Release 更新包，然后退出并重启应用。旧版会先备份；新版启动或健康检查失败时自动恢复旧版。模型、配置和日志不在更新包内。',
+        '下载、安装并重启', false);
+      if (!confirmed || intent !== updateIntent) return;
+      out.textContent = '正在下载并校验 ' + release + '，请保持应用开启…';
+      detail.hidden = false;
+      detail.textContent = '只从项目 GitHub Release 获取更新包；校验失败不会进入安装。';
+      const downloaded = await api('/api/update/download', {
+        method: 'POST', body: { release }, timeout: 240000
+      });
+      if (intent !== updateIntent) return;
+      out.textContent = downloaded.cached ? '已复验本地下载缓存，正在交接安装…' : '下载与 SHA-256 校验完成，正在交接安装…';
+      detail.textContent = '更新程序即将接管，应用会自动退出。安装结果以新版重启后的健康检查为准。';
+      await api('/api/update/apply', {
+        method: 'POST', body: { release, confirm: true }, timeout: 15000
+      });
+      if (intent !== updateIntent) return;
+      out.textContent = '更新程序已接管，应用即将退出并自动重启…';
+      pendingUpdate = null;
+      $('about-update-action').hidden = true;
+    } catch (e) {
+      if (intent === updateIntent) {
+        out.textContent = '更新未完成：' + e.message;
+        detail.hidden = false;
+        detail.textContent = '未进入安装或安装交接失败；当前应用仍保持运行。可稍后重试。';
+      }
+    } finally {
+      if (intent === updateIntent) {
+        updateBusy = false;
+        renderUpdateControls();
+      }
     }
   }
 
@@ -1655,6 +1746,7 @@
     $('pf-exp-logs').addEventListener('click', exportLogs);
     $('pf-exp-config').addEventListener('click', exportConfig);
     $('about-check').addEventListener('click', checkUpdate);
+    $('about-update-action').addEventListener('click', downloadAndInstall);
     $('ob-skip').addEventListener('click', finishOnboard);
     $('ob-next').addEventListener('click', nextOnboard);
 

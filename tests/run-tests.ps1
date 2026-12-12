@@ -5,12 +5,15 @@
  覆盖：PowerShell 语法 / JSON 配置契约 / Python 编译 / MCP stdio 冒烟 / 仓库卫生
  用法：pwsh -File E:\PowerFocus\tests\run-tests.ps1
        pwsh -File E:\PowerFocus\tests\run-tests.ps1 -SkipMcp
+       pwsh -File E:\PowerFocus\tests\run-tests.ps1 -UpdaterIntegration
  退出码：0 = 全绿；1 = 存在 FAIL
 ============================================================
 #>
 [CmdletBinding()]
 param(
     [switch]$SkipMcp,
+    [switch]$UpdaterIntegration,
+    [string]$UpdaterWorkDir = '',
     [int]$McpTimeoutSec = 120
 )
 
@@ -92,7 +95,9 @@ $py = Get-DevPython
 $pyTargets = @('v2-archive\mcp-server-legacy.py', 'app\server.py',
                'product\v1.00\app\server.py', 'product\v1.00\app\security.py',
                'product\v1.00\app\main.py', 'product\v1.00\app\version.py',
-               'product\v1.00\app\preferences.py')
+               'product\v1.00\app\update_manager.py', 'product\v1.00\app\preferences.py',
+               'product\v1.00\build\电脑算力调度中心.spec',
+               'tools\build_update_package.py', 'tests\integration\updater_roundtrip.py')
 if (-not $py) {
     Add-Result 'Python 编译' 'FAIL' '未找到可用 Python 解释器'
 } else {
@@ -560,6 +565,30 @@ if (-not (Test-Path -LiteralPath $ioTest)) {
     } else {
         $ioBad = (($ioOut -split "`r?`n" | Where-Object { $_ -match '\[FAIL\]|Exception|throw' }) | Select-Object -First 6) -join ' ;; '
         Add-Result 'I/O 优先级分级' 'FAIL' $(if ($ioBad) { $ioBad } else { ($ioOut -split "`r?`n" | Select-Object -Last 6) -join ' ;; ' })
+    }
+}
+
+# ---------------- 4n. 更新器真实进程级回归（显式启用） ----------------
+# 会构建三个隔离的伪 EXE，走生产 prepare_apply，只操作指定空目录中的伪应用。
+# 正常升级与坏新版回滚均为真实进程、真实端口和真实文件替换；证据目录保留供复核。
+if ($UpdaterIntegration) {
+    $integrationTest = Join-Path $PSScriptRoot 'integration\updater_roundtrip.py'
+    if (-not $py -or -not (Test-Path -LiteralPath $integrationTest -PathType Leaf)) {
+        Add-Result '更新器进程级' 'FAIL' '缺少开发 Python 或 tests\integration\updater_roundtrip.py'
+    } else {
+        $integrationWork = if ($UpdaterWorkDir) { $UpdaterWorkDir } else {
+            Join-Path $env:TEMP ('pf-updater-roundtrip-' + [guid]::NewGuid().ToString('N'))
+        }
+        $integrationRaw = & $py $integrationTest --work-dir $integrationWork 2>&1
+        $integrationExit = $LASTEXITCODE
+        $integrationText = $integrationRaw | Out-String
+        $integrationResult = Join-Path $integrationWork 'roundtrip-result.json'
+        if ($integrationExit -eq 0 -and (Test-Path -LiteralPath $integrationResult -PathType Leaf)) {
+            Add-Result '更新器进程级' 'PASS' "生产交接、正常升级与坏新版回滚通过；证据=$integrationResult"
+        } else {
+            $integrationBad = (($integrationText -split "`r?`n" | Select-Object -Last 8) -join ' | ')
+            Add-Result '更新器进程级' 'FAIL' "exit=$integrationExit；$integrationBad"
+        }
     }
 }
 

@@ -23,7 +23,7 @@
 
 ## 仓库发布（唯一对外版本真源）
 
-### [0.13.0] - 2026-12-12
+### [0.13.0] - 2026-12-13
 
 #### 本轮成套同步
 
@@ -38,10 +38,19 @@
 - GitHub Actions 升级到经官方 tag 核验的 checkout v5.1.0 / setup-python v6.3.0（SHA 固定）；Release 改为测试、构建、打包全部完成后一次发布，移除 EXE `continue-on-error` 和并行发布竞态。
 - 历史 2026-11-05 验收记录已移至 MANIFEST 的 `validation_history`，不再冒充本轮结果；本轮验证结果见下方“验证”。
 
+#### 自动更新闭环
+
+- 新增严格 SemVer 的更新检查、受控下载状态和打包 EXE 专用安装交接。网页只提交 Release 与确认标记，下载 URL、资产名、大小及 SHA-256 均由服务端从固定 GitHub 仓库 API 重新取得；禁止降级、任意 URL 和源码形态自替换。
+- 自动更新包固定为 `PowerFocus-vX.Y.Z-win-x64.zip`，必须具有 GitHub Release 官方 `digest=sha256:...`。下载与安装前均复核大小、ZIP 哈希、路径穿越、重复/未知条目、包内清单、应用哈希、版本与许可证/SBOM；缓存复用和安装交接也不能绕过校验。
+- 新增复制到用户数据目录运行的独立 `updater.ps1`：等待主应用退出后背份并替换 EXE 与成套附件，启动新版并验证真实 `/api/health`；启动失败、超时或版本不符时，结束本轮新启动的进程树、恢复旧版并重新检查健康。
+- 关于页新增“下载并安装”、确认说明、重复操作锁和上次更新结果。接口返回“更新程序已接管”而非谎报安装完成；更新成功与回滚恢复均落盘。
+- 构建脚本同批生成独立 EXE、更新 ZIP、MCP ZIP、SBOM、许可证与统一 SHA256 清单；CI/Release 门禁拒绝缺包、版本漂移、包内 EXE 哈希不一致和缺许可证全文。
+- 当前信任边界是 GitHub 官方摘要＋SHA-256＋包内清单完整性校验，尚未配置 Authenticode 发布者签名，不能称为厂商签名验证。
+
 #### 应用化补齐（2026-11-26，带回归）
 
 - **版本真源统一**：新增 `product/v1.00/app/version.py` 单一真源（环境变量 → 旁侧 VERSION.json → git describe → `dev`）；`/api/health` 与窗口标题改接真源，同时回报 release 版本、内部槽与内核版本，不再三处分裂。
-- **关于页 + 更新检查**：`/api/about` 展示版本/槽/内核/Python/许可与外链；`/api/update-check` 只对比 GitHub Release tag、不自动下载，网络失败或无 Release 如实返回，不抛 500。
+- **关于页 + 更新检查基础能力**：`/api/about` 展示版本/槽/内核/Python/许可与外链；`/api/update-check` 初版只对比 GitHub Release tag。后续已在本发布候选中升级为上述受控下载、独立安装、健康检查与失败回滚闭环；网络失败或无 Release 如实返回，不抛 500。
 - **应用偏好**：`app/preferences.py` 落盘 `preferences.json`，覆盖开机自启（HKCU 运行键）、关闭行为、刷新间隔（500–10000ms 钳制）、引导标记；损坏回退默认、未知键忽略、原子写。
 - **首次引导**：未完成引导的新用户进入时弹 4 步浮层（认识面板 → 选目标 → 接本地模型 → 安全基线），可跳过；完成/跳过后落 `onboarded`，标记失败不阻断使用。
 - **日志与配置导出**：`/api/export/logs` 汇总运行日志为纯文本下载；`/api/export/config` 备份非敏感配置并显式剥离 `api_key`（密钥在 DPAPI 库内，不参与备份）。
@@ -50,11 +59,13 @@
 
 #### 验证
 
-- 核心改动后完整套件 `PASS 19 / FAIL 0`，pytest 261 项、前端 33+46 项通过。最终旧工具归档和探针通用化后，184 个 PS 语法、261 项 pytest、前端及所有行为组均通过；受 Windows 提交内存不足打断的 4 个行为组已逐项串行复跑通过，未屏蔽失败。
-- 新 EXE：20,606,570 字节，SHA256 `ce068c4c77f6f0974787573d694e7fc5dfdcd496b80b3b026653db568b862502`；实机 `/api/health` 返回 `v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true`。
-- MCP ZIP：36,433 字节，SHA256 `146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8`；默认只读工具实测 12 个。
-- `pip check` 通过、`pip list --outdated=[]`、Ruff 全通过；两个 workflow 完成 YAML 解析。完整校验值见 dist `SHA256SUMS.txt`。
-- 未做：真实 UI 视觉验收、llama.cpp 升级与模型全量重测、自动调参、GitHub 远端发布。
+- 更新器加入后完整离线套件 `PASS 19 / FAIL 0`；显式加入真实进程级更新测试的正式入口 `PASS 20 / FAIL 0`。185 个 PowerShell 文件语法、273 项 pytest、前端 35+46 项及其余行为组全部通过。
+- 进程级测试通过生产 `prepare_apply` 交接：正常升级 `v0.1.0/old → v0.2.0/new` 且更新器退出码 0；坏新版退出码 23 后 `rolled_back=true`、`rollback_healthy=true`，旧 EXE、附件和健康接口均恢复。
+- 新 EXE：20,627,445 字节，SHA256 `3758959b2c2e905bfe60e6a819f8668195b737818e21e9507447b8984d0de81f`；实机 `/api/health` 返回 `v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true`。
+- 自动更新 ZIP：20,481,367 字节，SHA256 `9e4209912af045fb6b74d0df6c2f06bfce0d991d8bd6fd7ad7a21718b4cdb891`；发布门禁确认包内 EXE 与 dist 主程序为同一构建。
+- MCP ZIP：36,433 字节，SHA256 `146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8`；默认只读工具实测 12 个。SBOM 为 CycloneDX 1.7 / 41 项。
+- `pip check` 通过、`pip list --outdated=[]`、Ruff 与 Python/JavaScript/PowerShell 语法检查通过。完整校验值见 dist `SHA256SUMS.txt`。
+- 未做：真实 UI 视觉验收、真实 GitHub Release 在线升级、Authenticode 发布者签名、llama.cpp 升级与模型全量重测、自动调参。GitHub 远端发布状态以最终验收记录为准。
 
 #### 已知待办（如实列出，避免误判完成度）
 

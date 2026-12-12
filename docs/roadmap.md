@@ -27,13 +27,13 @@ PowerFocus 是一台跑在用户本机的 **Windows 算力调度台**：把有�
 | 事项 | 内容 | 落点 |
 | --- | --- | --- |
 | 版本真源统一 | 新增 `version.py` 单一真源：环境变量 → 旁侧 VERSION.json → git describe → `dev`；health 与窗口标题改接真源，不再三处分裂 | `app/version.py`、`server.py`、`main.py` |
-| 关于页 + 更新检查 | 展示发布版本 / 内部槽 / 内核版本 / Python / 许可与三个外链；`/api/update-check` 只对比 GitHub Release tag、不自动下载；网络失败与 404 如实返回，不抛 500 | 前端「关于」视图、`/api/about`、`/api/update-check` |
+| 关于页 + 自动更新 | 展示版本与许可；严格 SemVer 检查、GitHub 官方摘要与包内哈希校验、受控下载、独立更新程序、健康检查、旧版备份与失败回滚；源码形态继续走 Git | `update_manager.py`、`updater.ps1`、`/api/update/*`、前端「关于」视图 |
 | 应用偏好 | `autostart`（HKCU 运行键）/ 关闭行为 / 刷新间隔（500–10000ms 钳制）/ `onboarded` 标记；损坏回退默认、未知键忽略、原子写 | `app/preferences.py`、`/api/preferences` |
 | 首次引导 | 未完成引导的新用户进入时弹 4 步浮层（认识面板 → 选目标 → 接本地模型 → 安全基线），可跳过；完成或跳过后落 `onboarded`，标记失败不阻断使用 | 前端 onboard 浮层 |
 | 日志与配置导出 | 汇总运行日志为纯文本下载；备份非敏感配置并显式剥离 `api_key`（密钥在 DPAPI 库内，不参与备份） | `/api/export/logs`、`/api/export/config` |
 | 总览本地模型优先 | 总览 verdict 下新增模型卡：已载入数量、模型名、显存、内核在线三态圆点；通用 CPU/内存 KPI 下移为辅助行 | `renderModelCard()` |
 
-**测试基线**：后端 pytest 236 例（含新增 9 例端点契约）；前端 node:test 33 例 + 交互回归 46 例。
+**测试基线**：2026-11-26 后端 pytest 236 例（含新增 9 例端点契约）；前端 node:test 33 例 + 交互回归 46 例。2026-12-12 自动更新闭环加入后，当前完整入口为 20/20：pytest 273 例、前端 35+46 例，另含真实进程级正常升级与坏新版回滚。
 
 ## 3. Next · 下一阶段（已评估，未动工）
 

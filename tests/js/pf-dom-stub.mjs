@@ -290,6 +290,7 @@ export function loadApp(repoRoot, opts = {}) {
     'renderScan', 'updateScanButton', 'syncScanScope', 'startScan', 'refreshScan',
     'renderPosture', 'renderShield', 'shieldRun', 'shieldApplyRecommended', 'shieldRevertAll', 'dnsCheck',
     'renderModelCard', 'loadPreferences', 'savePreferences', 'loadAbout', 'checkUpdate',
+    'loadUpdateStatus', 'downloadAndInstall',
     'exportLogs', 'exportConfig', 'finishOnboard', 'nextOnboard', 'maybeOnboard',
   ];
   const injection = '\n  globalThis.__PF = { ' + EXPORTS.join(', ') + ', __state: () => ({ snapshot, selected, activeView, clientLog, errBadgeCount }) };\n';

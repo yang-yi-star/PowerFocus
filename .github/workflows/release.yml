@@ -46,7 +46,7 @@ jobs:
       - name: Lint and test
         shell: pwsh
         run: |
-          python -m ruff check product/v1.00/app tests/py mcp/powerfocus_mcp app_paths.py tools/check_release.py tools/generate_license_bundle.py tools/build_mcp_package.py tools/scan-gguf.py tools/scan-py-components.py
+          python -m ruff check product/v1.00/app tests/py tests/integration mcp/powerfocus_mcp app_paths.py tools/check_release.py tools/generate_license_bundle.py tools/build_mcp_package.py tools/build_update_package.py tools/scan-gguf.py tools/scan-py-components.py
           python -m pytest tests/py -q
 
       - name: Build EXE and compliance attachments
@@ -59,13 +59,16 @@ jobs:
           python tools/check_release.py --dist
           $ver = $env:GITHUB_REF_NAME.TrimStart('v')
           $zip = "PowerFocus-MCP-v$ver.zip"
-          python tools/build_mcp_package.py --output-dir .
+          # build.ps1 已在同一快照生成并验证 MCP ZIP；发布只复制这份已检制品。
+          Copy-Item -LiteralPath "product/v1.00/dist/$zip" -Destination $zip -Force
           $exe = 'product/v1.00/dist/电脑算力调度中心.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "缺少 EXE：$exe" }
           $exeName = "PowerFocus-$env:GITHUB_REF_NAME-x64.exe"
           Copy-Item -LiteralPath $exe -Destination $exeName -Force
+          $updateZip = "product/v1.00/dist/PowerFocus-$env:GITHUB_REF_NAME-win-x64.zip"
           $assets = @(
             $exeName,
+            $updateZip,
             $zip,
             'product/v1.00/dist/VERSION.json',
             'product/v1.00/dist/SBOM.cdx.json',
@@ -90,6 +93,7 @@ jobs:
           $ver = $env:GITHUB_REF_NAME.TrimStart('v')
           $assets = @(
             "PowerFocus-$env:GITHUB_REF_NAME-x64.exe",
+            "product/v1.00/dist/PowerFocus-$env:GITHUB_REF_NAME-win-x64.zip",
             "PowerFocus-MCP-v$ver.zip",
             'product/v1.00/dist/VERSION.json',
             'product/v1.00/dist/SBOM.cdx.json',

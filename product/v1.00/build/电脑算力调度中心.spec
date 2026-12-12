@@ -1,22 +1,34 @@
 # -*- mode: python ; coding: utf-8 -*-
+import json
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('E:/PowerFocus/product/v1.00/app/web', 'web')]
+BUILD_DIR = Path(SPECPATH).resolve()
+PRODUCT_DIR = BUILD_DIR.parent
+REPO_DIR = PRODUCT_DIR.parent.parent
+CURRENT = json.loads((REPO_DIR / "versions" / "current.json").read_text(encoding="utf-8-sig"))["version"]
+COMPONENT_DIR = REPO_DIR / "versions" / CURRENT
+
+datas = [
+    (str(PRODUCT_DIR / "app" / "web"), "web"),
+    (str(PRODUCT_DIR / "app" / "updater.ps1"), "."),
+]
 binaries = []
-hiddenimports = ['app_paths', 'dependency_bootstrap', 'kvrt_bundle', 'engine_adapters', 'security_scan']
-tmp_ret = collect_all('uvicorn')
+hiddenimports = ["app_paths", "dependency_bootstrap", "kvrt_bundle", "engine_adapters", "security_scan"]
+tmp_ret = collect_all("uvicorn")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-tmp_ret = collect_all('webview')
+tmp_ret = collect_all("webview")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-tmp_ret = collect_all('pythonnet')
+tmp_ret = collect_all("pythonnet")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-tmp_ret = collect_all('clr_loader')
+tmp_ret = collect_all("clr_loader")
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['E:/PowerFocus/product/v1.00/app/main.py'],
-    pathex=['E:/PowerFocus', 'E:/PowerFocus/versions/v0.13'],
+    [str(PRODUCT_DIR / "app" / "main.py")],
+    pathex=[str(REPO_DIR), str(COMPONENT_DIR)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -35,7 +47,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='电脑算力调度中心',
+    name="电脑算力调度中心",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -48,6 +60,6 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['E:/PowerFocus/product/v1.00/app.ico'],
-    manifest='E:/PowerFocus/product/v1.00/build/app.manifest',
+    icon=[str(PRODUCT_DIR / "app.ico")],
+    manifest=str(BUILD_DIR / "app.manifest"),
 )

@@ -523,6 +523,55 @@ test('G5 checkUpdate：有新版 / 无 Release / 网络失败三态', async () =
   assert.ok(env.document.getElementById('about-update-out').textContent.includes('RuntimeError'));
 });
 
+test('G7 可安装 Release：确认后依次下载、交接安装并明确等待重启', async () => {
+  const calls = [];
+  const { pf, env } = loadApp(REPO, { fetch: async (url, init) => {
+    calls.push({ url, init });
+    if (url === '/api/update-check') return jsonBody({
+      checked: true, update_available: true, installable: true,
+      current: 'v0.12.0', latest: 'v0.13.0', published_at: '2026-12-12',
+      download_size: 20 * 1048576, url: 'https://github.com/x/y/releases/tag/v0.13.0',
+    });
+    if (url === '/api/update/download') return jsonBody({ downloaded: true, cached: false, release: 'v0.13.0' });
+    if (url === '/api/update/apply') return jsonBody({ accepted: true, release: 'v0.13.0' });
+    return jsonBody({});
+  } });
+  await pf.checkUpdate();
+  assert.equal(env.document.getElementById('about-update-action').hidden, false);
+  pf.bind();
+  const installing = pf.downloadAndInstall();
+  await tick();
+  assert.equal(env.document.getElementById('dlg').open, true);
+  fire(env.document.getElementById('dlg-ok'), 'click');
+  await installing;
+  const download = calls.find((c) => c.url === '/api/update/download');
+  const apply = calls.find((c) => c.url === '/api/update/apply');
+  assert.deepEqual(JSON.parse(download.init.body), { release: 'v0.13.0' });
+  assert.deepEqual(JSON.parse(apply.init.body), { release: 'v0.13.0', confirm: true });
+  assert.ok(env.document.getElementById('about-update-out').textContent.includes('自动重启'));
+  assert.equal(env.document.getElementById('about-update-action').hidden, true);
+});
+
+test('G8 更新确认取消：不下载、不退出，新用户动作仍可重试', async () => {
+  const calls = [];
+  const { pf, env } = loadApp(REPO, { fetch: async (url, init) => {
+    calls.push({ url, init });
+    return jsonBody({ checked: true, update_available: true, installable: true,
+      current: 'v0.12.0', latest: 'v0.13.0', download_size: 1024,
+      url: 'https://github.com/x/y/releases/tag/v0.13.0' });
+  } });
+  await pf.checkUpdate();
+  pf.bind();
+  const installing = pf.downloadAndInstall();
+  await tick();
+  fire(env.document.getElementById('dlg-cancel'), 'click');
+  await installing;
+  assert.equal(calls.filter((c) => c.url === '/api/update/download' || c.url === '/api/update/apply').length, 0);
+  assert.equal(env.document.getElementById('about-check').disabled, false);
+  assert.equal(env.document.getElementById('about-update-action').disabled, false);
+  assert.equal(env.document.getElementById('about-update-action').hidden, false);
+});
+
 test('G6 首次引导：未完成弹出，下一步推进，完成后落 onboarded', async () => {
   const calls = [];
   const { pf, env } = loadApp(REPO, { fetch: async (url, init) => {

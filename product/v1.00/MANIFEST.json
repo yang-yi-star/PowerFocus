@@ -2,7 +2,7 @@
   "name": "电脑算力调度中心（桌面端）",
   "version": "1.00",
   "version_label": "v1.00",
-  "build_date": "2026-12-12",
+  "build_date": "2026-12-13",
   "stage": "stable",
   "positioning": "通用型电脑算力调度中心：面向任意进程/应用，不绑定单一应用",
   "entry": "dist\\电脑算力调度中心.exe",
@@ -26,6 +26,8 @@
     "install.ps1": "快捷方式安装/卸载",
     "使用说明.md": "使用与排障文档",
     "app\\version.py": "发布版本真源解析：VERSION.json / Release tag / 开发态",
+    "app\\update_manager.py": "固定 GitHub Release 检查、受控下载、哈希与更新包复验、独立更新程序交接",
+    "app\\updater.ps1": "主程序退出后的 EXE/附件备份替换、新版健康检查、失败回滚与结果落盘",
     "app\\VERSION.json": "当前发行版本 v0.13.0，构建与安装器共用"
   },
   "dependencies": {
@@ -55,7 +57,8 @@
     "本地模型对话（OpenAI 兼容端点，带 API Key 鉴权）",
     "云端模型对话（OpenAI 兼容端点，密钥存 DPAPI 加密库）",
     "安全态势页 + 一键自检（真打自己的 HTTP 面）",
-    "审计日志检索"
+    "审计日志检索",
+    "打包 EXE 自动更新（受控下载、完整性与包结构校验、独立安装、健康检查、失败回滚）"
   ],
   "safety": [
     "仅监听 127.0.0.1，回环外不可达",
@@ -73,7 +76,10 @@
     "白名单 action，无任意透传",
     "PPL 系统关键进程拒绝操作",
     "破坏性操作必须 confirm 且携带本机 token",
-    "总线目录与 token 文件 ACL 收紧（移除 Authenticated Users / Users）"
+    "总线目录与 token 文件 ACL 收紧（移除 Authenticated Users / Users）",
+    "自动更新仅接受固定 GitHub 仓库的更高 SemVer 正式 Release；服务端重取资产 URL/大小/SHA-256，网页不能指定下载源",
+    "更新包下载后、缓存复用时和安装前重复验哈希与 ZIP 内容；独立更新器复验后才备份替换",
+    "新版必须通过真实健康接口与目标版本检查，否则只结束本轮新启动进程树并恢复旧版；用户配置、模型、日志与内核不进入替换范围"
   ],
   "lineage": "product-first-release",
   "portable": true,
@@ -108,23 +114,29 @@
     ]
   },
   "verified": {
-    "date": "2026-12-12",
-    "status": "passed_with_resource_contention_note",
+    "date": "2026-12-13",
+    "status": "passed_with_release_and_ui_boundaries",
     "checks": [
-      "核心改动后完整 run-tests.ps1：PASS 19 / FAIL 0；pytest 261 passed；当时 PS 语法 185 个。",
-      "最终旧工具归档与探针通用化后：PS 语法 184 个通过、pytest 261 passed、前端 33+46 通过；目标定位14、心跳10、空action22、总线鉴权14均单独复跑通过。",
-      "后续两次整跑分别被 Windows 事件2004 / 0x800705AF 页面文件不足中断；未删测试或屏蔽错误，资源竞争与单项复测已记录。",
-      "冻结 EXE 实机健康：version=v0.13.0 slot=v1.00 kernel=v0.13 ready=true kernel_alive=true frozen=true。",
-      "MCP 元数据 0.13.0；默认只读工具实测 12 个。",
-      "Ruff All checks passed；pip check 通过；pip list --outdated=[]。",
-      "ci.yml 与 release.yml YAML 解析通过；发布 CLI 参数经 gh help 核实。"
+      "完整 tests/run-tests.ps1：PASS 19 / FAIL 0；185 个 PowerShell 语法、273 项 pytest、前端 35+46 项及其余行为组全部通过。",
+      "显式 -UpdaterIntegration 整跑：PASS 20 / FAIL 0；通过生产 prepare_apply 交接完成真实进程级正常升级与坏新版自动回滚。",
+      "正常升级实测 v0.1.0/old → v0.2.0/new，更新器退出码 0；坏新版退出码 23 后 rolled_back=true、rollback_healthy=true，旧 EXE/附件恢复并重新上线。",
+      "最终冻结 EXE 实机健康：version=v0.13.0 slot=v1.00 kernel=v0.13 ready=true kernel_alive=true frozen=true；测试后进程已清理。",
+      "最终构建同一命令生成 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证和 SHA256SUMS；发布门禁验证 dist EXE 与更新包内 EXE 同哈希。",
+      "MCP 元数据 0.13.0；默认只读工具实测 12 个；MCP ZIP 版本与缓存卫生经发布门禁复核。",
+      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。",
+      "真实 /api/update-check 已访问 GitHub：当前仓库暂无正式 Release，返回 checked=true、update_available=false，不伪造可更新状态。"
     ]
   },
   "artifacts": {
     "exe": {
       "file": "dist/电脑算力调度中心.exe",
-      "bytes": 20606570,
-      "sha256": "ce068c4c77f6f0974787573d694e7fc5dfdcd496b80b3b026653db568b862502"
+      "bytes": 20627445,
+      "sha256": "3758959b2c2e905bfe60e6a819f8668195b737818e21e9507447b8984d0de81f"
+    },
+    "update_zip": {
+      "file": "dist/PowerFocus-v0.13.0-win-x64.zip",
+      "bytes": 20481367,
+      "sha256": "9e4209912af045fb6b74d0df6c2f06bfce0d991d8bd6fd7ad7a21718b4cdb891"
     },
     "mcp_zip": {
       "file": "dist/PowerFocus-MCP-v0.13.0.zip",
@@ -134,15 +146,16 @@
     "sbom": {
       "file": "dist/SBOM.cdx.json",
       "bytes": 24588,
-      "sha256": "b606dcaf479d1b2eeb98e11290c895d0e277bfd23a058b5507a53c981bea33bd",
+      "sha256": "2f76fb6466d60ba8cc3a0de462d5fa7941d96435c40dee54cdee58bd3d499c6a",
       "specVersion": "1.7",
       "packages": 41
     }
   },
   "limitations": [
-    "真实 UI 截图与视觉验收未取得；本结论基于源码、API 与自动化测试。",
+    "真实主桌面连接未建立，关于页截图与视觉验收仍未取得；本结论不把 DOM/API 自动化冒充界面视觉验收。",
+    "真实 GitHub Release 到本机正式 EXE 的在线升级尚未发生：当前仓库暂无正式 Release。进程级证据来自真实 EXE、真实 HTTP 与隔离伪 Release 数据。",
+    "EXE 尚未配置 Authenticode 发布者签名；当前为 GitHub 官方摘要、SHA-256 与包内清单完整性校验。",
     "llama.cpp 保持 b12032；自动调参与全模型重测属于后续功能版本。",
-    "GitHub 推送、tag 与 Release 本轮尚未执行。",
-    "整跑资源中断的根因处置（页面文件/现有大内存服务）不在本轮修改范围。"
+    "GitHub 推送、PR、tag、Actions 与 Release 仍待远端执行和核验。"
   ]
 }

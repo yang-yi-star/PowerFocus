@@ -62,7 +62,7 @@ jobs:
 
       - name: Lint (ruff)
         # pyproject.toml 早已配置 select=["F","E9"]，此前只有配置没有门禁。
-        run: python -m ruff check product/v1.00/app tests/py mcp/powerfocus_mcp app_paths.py tools/check_release.py tools/generate_license_bundle.py tools/build_mcp_package.py tools/scan-gguf.py tools/scan-py-components.py
+        run: python -m ruff check product/v1.00/app tests/py tests/integration mcp/powerfocus_mcp app_paths.py tools/check_release.py tools/generate_license_bundle.py tools/build_mcp_package.py tools/build_update_package.py tools/scan-gguf.py tools/scan-py-components.py
 
       - name: Python syntax check (py_compile)
         shell: pwsh
@@ -74,6 +74,8 @@ jobs:
             'product/v1.00/app/server.py',
             'product/v1.00/app/security.py',
             'product/v1.00/app/main.py',
+            'product/v1.00/app/update_manager.py',
+            'product/v1.00/build/电脑算力调度中心.spec',
             'product/v1.00/app/bus_receipt.py',
             'product/v1.00/app/bus.py',
             'mcp/powerfocus_mcp/__init__.py',
@@ -81,8 +83,10 @@ jobs:
             'tools/check_release.py',
             'tools/generate_license_bundle.py',
             'tools/build_mcp_package.py',
+            'tools/build_update_package.py',
             'tools/scan-gguf.py',
-            'tools/scan-py-components.py'
+            'tools/scan-py-components.py',
+            'tests/integration/updater_roundtrip.py'
           )
           $current = Get-Content 'versions/current.json' -Raw -Encoding utf8 | ConvertFrom-Json
           foreach ($name in @('dependency_bootstrap.py','engine_adapters.py','kvrt_bundle.py','security_scan.py')) {

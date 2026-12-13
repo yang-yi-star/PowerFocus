@@ -390,7 +390,7 @@
         onclick: () => { switchView('processes'); selectProcess(p.pid, p.name); }
       },
         el('div', { class: 'nm' }, el('div', { text: p.name }), el('div', { class: 'bar' }, bar)),
-        el('div', { class: 'tag' + (p.cpu > 20 ? ' hi' : ''), text: fmt(p.cpu) + '%' }),
+        el('div', { class: 'tag' + (p.cpu >= 100 ? ' hi' : ''), text: fmt(p.cpu) + '%' }),
         el('div', { class: 'tag', text: fmt(p.mem_mb, 0) + ' MB' })
       ));
     }
@@ -458,7 +458,7 @@
       row.children[4].textContent = p.priority || '';
       const tag = row.children[5];
       const isCrit = p.critical === true;
-      tag.textContent = isCrit ? '系统' : (p.cpu > 25 ? '占用高' : '');
+      tag.textContent = isCrit ? '系统' : (p.cpu >= 100 ? '占用高' : '');
       tag.className = 'tag' + (isCrit ? ' rt' : (p.cpu > 25 ? ' hi' : (p.cpu < 0.5 ? ' low' : '')));
       row.classList.toggle('sel', !!selected && selected.pid === p.pid);
     }

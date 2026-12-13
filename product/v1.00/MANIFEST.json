@@ -120,6 +120,7 @@
       "完整 tests/run-tests.ps1：PASS 19 / FAIL 0；185 个 PowerShell 语法、273 项 pytest、前端 36+46 项及其余行为组全部通过。",
       "界面重构（4 主项 + 维护折叠组、场景并入调度）后重新构建并实机启动：/api/health = v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true，服务端返回的页面已含新导航与新节点。",
       "同一服务端页面在 Chromium 中逐页渲染并截图核对：首页（仪表数字、TOP8 对齐、建议下一步）、调度（场景卡片 + 进程表）、模型（OpenAI 兼容端点）、安全（防护基线 10 行不再裁切）、设置（表单两列布局）、关于（维护组自动展开 + 徽章）。",
+      "界面语言重写（v3.1 安静工作台）后以 ?theme=light 与 ?theme=dark 分别渲染核对首页、调度、模型、安全、设置五页：无面板描边、单一强调色、KPI 合并为数据带、TOP 列表去掉彩色进度线、场景按钮不再抢强调色、模型页对话区高度正常。",
       "本轮同时修掉三个既有界面缺陷：页头 CPU/内存数字从不更新（只动进度条）、TOP8 网格 4 列配 3 个子元素导致名称与数值重叠、面板在纵向 flex 中被压扁导致正文被裁。",
       "显式 -UpdaterIntegration 整跑沿用上一轮结论：PASS 20 / FAIL 0；进程级正常升级与坏新版回滚证据保留在测试目录。",
       "最终构建同一命令生成 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证和 SHA256SUMS；发布门禁验证 dist EXE 与更新包内 EXE 同哈希。",
@@ -130,13 +131,13 @@
   "artifacts": {
     "exe": {
       "file": "dist/电脑算力调度中心.exe",
-      "bytes": 20631116,
-      "sha256": "9d3f094ba059bbbffc514488207700b973efb21ddb6fba55593329be9876e3bb"
+      "bytes": 20627288,
+      "sha256": "b43a5b097f821270abd2864c7f566dedc25f2477ed92dda29c92f8701ebf89ae"
     },
     "update_zip": {
       "file": "dist/PowerFocus-v0.13.0-win-x64.zip",
-      "bytes": 20485546,
-      "sha256": "c557457a54afed456cf497d12661123e93fbeea9565fa16a247a26c6b935bdd3"
+      "bytes": 20481599,
+      "sha256": "b8b7a094dcfc9c17df449a73207ea381a58cbedbbc7c4c86d0f0336b1172a4fa"
     },
     "mcp_zip": {
       "file": "dist/PowerFocus-MCP-v0.13.0.zip",
@@ -146,7 +147,7 @@
     "sbom": {
       "file": "dist/SBOM.cdx.json",
       "bytes": 24588,
-      "sha256": "fb2ead321e473a69c98337b31f56a6d883a2c97d54ddbc950975f096c191bae8",
+      "sha256": "de95a698ffdab959d107bcadda9ef7fd077841ba7937e1dd104bc2858607d1e1",
       "specVersion": "1.7",
       "packages": 41
     }

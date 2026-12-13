@@ -605,3 +605,37 @@ dialog::backdrop { background: var(--pf-backdrop); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* ---------- 智能体：模式切换 / 步骤 / 待确认动作 ---------- */
+.seg { display: inline-flex; background: var(--pf-bg-sunken); border-radius: var(--pf-r-sm); padding: 2px; }
+.seg-btn {
+  border: 0; background: transparent; color: var(--pf-text-secondary);
+  font: 500 var(--pf-fs-sm) var(--pf-font); padding: 3px 10px;
+  border-radius: 4px; cursor: pointer;
+}
+.seg-btn:hover { color: var(--pf-text-primary); }
+.seg-btn.active { background: var(--pf-bg-elevated); color: var(--pf-text-primary); box-shadow: var(--pf-shadow-1); }
+#agent-note { padding: 0 16px 8px; }
+.msg.bot .steps { display: flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.step { display: flex; gap: 8px; font: var(--pf-fs-xs)/1.6 var(--pf-font); color: var(--pf-text-tertiary); }
+.step-tool { color: var(--pf-text-secondary); }
+.step.bad .step-tool, .step.bad { color: var(--pf-danger); }
+.agent-text { white-space: pre-wrap; }
+.proposals { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.proposal {
+  border: 1px solid var(--pf-line); border-radius: var(--pf-r-md);
+  padding: 10px 12px; background: var(--pf-bg-sunken);
+}
+.proposal.done { opacity: .55; }
+.proposal-head { display: flex; align-items: baseline; gap: 8px; }
+.proposal-act { font: 600 var(--pf-fs-sm) var(--pf-font); color: var(--pf-text-primary); }
+.proposal-arg { font: var(--pf-fs-xs) var(--pf-mono); color: var(--pf-text-secondary); }
+.proposal-why { font: var(--pf-fs-sm)/1.6 var(--pf-font); color: var(--pf-text-secondary); margin-top: 4px; }
+.proposal-foot { display: flex; gap: 8px; margin-top: 8px; }
+.btn.small { padding: 3px 10px; font-size: var(--pf-fs-xs); }
+
+/* 模型回答不用气泡，贴着左边缘排（Ollama 式）；用户消息保留气泡 */
+.msg.bot { max-width: 100%; padding-left: 2px; background: transparent; }
+.chat-empty {
+  margin: auto; padding: 40px 24px; text-align: center;
+  font: var(--pf-fs-sm)/2 var(--pf-font); color: var(--pf-text-ghost);
+}

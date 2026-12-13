@@ -35,6 +35,11 @@
   let errBadgeCount = 0;        /* 日志视图错误事件未读数（事件驱动徽章） */
 
   /* ---------------- 基础工具 ---------------- */
+  function queryFlag(name) {
+    const m = new RegExp('[?&]' + name + '=([^&#]*)').exec(location.search || '');
+    return !!m && m[1] === '1';
+  }
+
   function el(tag, attrs, ...kids) {
     const node = document.createElement(tag);
     if (attrs) {
@@ -586,6 +591,8 @@
 
   /* ---------------- 对话 ---------------- */
   function chatAppend(role, text) {
+    const empty = $('chat-empty');
+    if (empty) empty.remove();
     const node = el('div', { class: 'msg ' + role, text: text });
     $('chat-list').appendChild(node);
     $('chat-list').scrollTop = $('chat-list').scrollHeight;
@@ -599,6 +606,7 @@
     input.value = '';
     chatAppend('user', text);
     chatHistory.push({ role: 'user', content: text });
+    if (chatMode === 'agent') { await agentSend(text); return; }
     const target = $('chat-target').value;
     const bubble = chatAppend('bot', '');
     let acc = '';
@@ -644,6 +652,117 @@
       bubble.classList.add('err');
       bubble.textContent = e.message || String(e);
     }
+  }
+
+  /* ---------------- 智能体：模型能看到本机，但改系统要你点头 ---------------- */
+  let chatMode = 'chat';
+  const TOOL_LABEL = {
+    get_snapshot: '读整机快照', list_processes: '查进程占用', find_process: '找进程',
+    get_models: '查模型状态', get_scenes: '查调度场景', tail_audit: '查审计记录',
+    propose_action: '提动作建议'
+  };
+  const ACTION_LABEL = {
+    focus: '聚焦进程', unfocus: '解除聚焦', set_power_plan: '切换电源方案',
+    trim_memory: '整理内存', apply_scene: '套用场景', start_router: '启动模型路由',
+    stop_router: '停止模型路由'
+  };
+
+  function setChatMode(mode) {
+    chatMode = mode === 'agent' ? 'agent' : 'chat';
+    document.querySelectorAll('#chat-mode .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.mode === chatMode);
+    });
+    const note = $('agent-note');
+    if (note) note.hidden = chatMode !== 'agent';
+    const empty = $('chat-empty');
+    if (empty) {
+      empty.textContent = '';
+      const lines = chatMode === 'agent'
+        ? ['它先读本机快照、进程、模型与审计，再回答。', '改系统的动作只会列成按钮，你点一下才执行。']
+        : ['选一个模型，从一句话开始。'];
+      lines.forEach((t) => empty.appendChild(el('div', { text: t })));
+    }
+    $('chat-input').placeholder = chatMode === 'agent'
+      ? '问它这台机器现在怎么样，或让它给调度建议'
+      : '输入消息，Enter 发送';
+  }
+
+  function proposalExtra(p) {
+    const g = (p && p.args) || {};
+    const a = p.action;
+    const extra = {};
+    if (g.process_name) extra.process_name = g.process_name;
+    if (g.pid) extra.pid = g.pid;
+    if (a === 'focus') extra.level = g.level || 'high';
+    if (a === 'set_power_plan') extra.plan = g.plan || 'high';
+    if (a === 'apply_scene') extra.scene = g.scene || '';
+    if (a === 'trim_memory' && g.process_name) extra.process_name = g.process_name;
+    if (a === 'start_router' && g.model) extra.model = g.model;
+    if (a === 'start_router') extra._timeout = 180;
+    return extra;
+  }
+
+  function renderProposals(box, proposals) {
+    (proposals || []).forEach((p) => {
+      const card = el('div', { class: 'proposal' });
+      const head = el('div', { class: 'proposal-head' });
+      head.appendChild(el('span', { class: 'proposal-act', text: ACTION_LABEL[p.action] || p.action }));
+      if (p.args && p.args.process_name) head.appendChild(el('span', { class: 'proposal-arg', text: p.args.process_name }));
+      card.appendChild(head);
+      if (p.reason) card.appendChild(el('div', { class: 'proposal-why', text: p.reason }));
+      const foot = el('div', { class: 'proposal-foot' });
+      const go = el('button', { class: 'btn primary small', text: '执行' });
+      const no = el('button', { class: 'btn small', text: '不用了' });
+      go.addEventListener('click', async () => {
+        go.disabled = true; no.disabled = true;
+        try {
+          await guard(runCommand(p.action, proposalExtra(p)), ACTION_LABEL[p.action] + '完成');
+          go.textContent = '已执行';
+          card.classList.add('done');
+        } catch (e) {
+          toast(e.message || String(e), 'err');
+          go.disabled = false; no.disabled = false;
+        }
+      });
+      no.addEventListener('click', () => { card.classList.add('done'); go.disabled = no.disabled = true; });
+      foot.appendChild(go); foot.appendChild(no);
+      card.appendChild(foot);
+      box.appendChild(card);
+    });
+  }
+
+  async function agentSend(text) {
+    const bubble = el('div', { class: 'msg bot' });
+    const steps = el('div', { class: 'steps' });
+    const body = el('div', { class: 'agent-text' });
+    const props = el('div', { class: 'proposals' });
+    bubble.appendChild(steps); bubble.appendChild(body); bubble.appendChild(props);
+    $('chat-list').appendChild(bubble);
+    $('chat-list').scrollTop = $('chat-list').scrollHeight;
+    const wait = el('div', { class: 'sys', text: '正在看本机数据…' });
+    body.appendChild(wait);
+    const target = $('chat-target').value;
+    try {
+      const r = await api('/api/agent', { method: 'POST', timeout: 300000,
+        body: { target: target, messages: chatHistory } });
+      wait.remove();
+      (r.steps || []).forEach((s) => {
+        const line = el('div', { class: 'step' + (s.ok ? '' : ' bad') });
+        line.appendChild(el('span', { class: 'step-tool', text: TOOL_LABEL[s.tool] || s.tool }));
+        line.appendChild(el('span', { class: 'step-sum', text: s.summary || '' }));
+        steps.appendChild(line);
+      });
+      body.textContent = r.reply || '（没有回答）';
+      renderProposals(props, r.proposals);
+      chatHistory.push({ role: 'assistant', content: r.reply || '' });
+      if (r.tools_supported === false) {
+        steps.appendChild(el('div', { class: 'step bad', text: '该模型不支持工具调用，本轮只做了纯文本回答' }));
+      }
+    } catch (e) {
+      wait.className = 'err';
+      wait.textContent = e.message || String(e);
+    }
+    $('chat-list').scrollTop = $('chat-list').scrollHeight;
   }
 
   /* ---------------- 安全态势 ---------------- */
@@ -1799,6 +1918,10 @@
 
     $('chat-send').addEventListener('click', sendChat);
     $('chat-input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') sendChat(); });
+    document.querySelectorAll('#chat-mode .seg-btn').forEach((b) => {
+      b.addEventListener('click', () => setChatMode(b.dataset.mode));
+    });
+    if (queryFlag('agent')) setChatMode('agent');
 
     $('sec-selfcheck').addEventListener('click', runSelfcheck);
     $('sec-refresh').addEventListener('click', refreshSecurity);

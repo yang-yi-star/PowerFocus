@@ -38,6 +38,7 @@ import bus
 import temp_log
 import version
 import preferences
+import agent as agent_mod
 import update_manager
 
 # pythonnet 预加载（2026-11-15 修复）：CLR 首次导入要花时间，若后台温度采集线程
@@ -589,6 +590,37 @@ class Snapshot:
 SNAP = Snapshot()
 
 
+# ---------- 本地推理后端识别（llama-server 8080 / Ollama 11434） ----------
+# 现实里 8080 常被别的程序占（例如 DeepSeek Harness 的 Web UI），
+# 只认端口会得到一段 HTML 然后报“不是 JSON”。这里按“能返回模型列表才算数”判定。
+_LOCAL_BACKEND: dict = {"ts": 0.0, "base": LLAMA_BASE, "kind": "llamacpp"}
+_OLLAMA_BASE = "http://127.0.0.1:11434"
+
+
+async def local_backend() -> tuple[str, str]:
+    """返回 (base_url, kind)。kind ∈ llamacpp / ollama / unknown。缓存 30 秒。"""
+    now = time.time()
+    if now - _LOCAL_BACKEND["ts"] < 30:
+        return _LOCAL_BACKEND["base"], _LOCAL_BACKEND["kind"]
+    base, kind = LLAMA_BASE, "unknown"
+    async with httpx.AsyncClient(timeout=1.2) as c:
+        try:
+            r = await c.get(LLAMA_BASE + "/v1/models", headers=llama_headers())
+            if r.status_code == 200 and "json" in (r.headers.get("content-type") or ""):
+                base, kind = LLAMA_BASE, "llamacpp"
+        except Exception:
+            pass
+        if kind == "unknown":
+            try:
+                r = await c.get(_OLLAMA_BASE + "/api/tags")
+                if r.status_code == 200 and "json" in (r.headers.get("content-type") or ""):
+                    base, kind = _OLLAMA_BASE, "ollama"
+            except Exception:
+                pass
+    _LOCAL_BACKEND.update(ts=now, base=base, kind=kind)
+    return base, kind
+
+
 # ---------- GPU 温度 / 降频 / 功耗（复用系统 nvidia-smi，不引入 pynvml 依赖） ----------
 _GPU_CACHE: dict = {"ts": 0.0, "data": None}
 _CREATE_NO_WINDOW = 0x08000000
@@ -1065,8 +1097,9 @@ async def chat(req: Request):
         url = cfg["base_url"] + "/chat/completions"
         headers = {"Authorization": "Bearer " + cfg["api_key"]}
     else:
-        url = LLAMA_BASE + "/v1/chat/completions"
-        headers = llama_headers()
+        base, kind = await local_backend()
+        url = base + "/v1/chat/completions"
+        headers = llama_headers() if kind == "llamacpp" else {}
 
     security.audit("chat", target=target, stream=str(bool(body.get("stream"))))
     if not body.get("stream"):
@@ -1091,6 +1124,123 @@ async def chat(req: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/agent")
+async def agent_turn(req: Request):
+    """内置智能体：只读工具自动执行，写操作只登记成待确认建议。
+
+    与 /api/chat 的区别：这里模型真的能看到本机数据（快照、进程、模型、场景、审计），
+    但任何改动系统的动作都要用户在界面上点一下，模型无法自己下发。
+    """
+    body = await _json_body(req)
+    target = str(body.get("target") or "").lower()
+    if target not in ("cloud", "local"):
+        target = "cloud" if cloud_ready() else "local"
+    msgs = body.get("messages") or []
+    if not isinstance(msgs, list) or len(msgs) > 50 or any(
+            not isinstance(m, dict) or len(str(m.get("content") or "")) > 32_000 for m in msgs):
+        raise HTTPException(400, "messages 必须是 <=50 条、每条 <=32k 字符的对象数组")
+
+    if target == "cloud":
+        if not cloud_ready():
+            raise HTTPException(503, "云端 API 未配置：需要 BASE_URL / MODEL / API_KEY")
+        cfg = cloud_config()
+        url = cfg["base_url"] + "/chat/completions"
+        headers = {"Authorization": "Bearer " + cfg["api_key"]}
+        model = cfg["model"]
+    else:
+        base, kind = await local_backend()
+        if kind == "unknown":
+            raise HTTPException(503, "本地没有可用的模型服务：8080（llama-server）与 11434（Ollama）都没响应")
+        url = base + "/v1/chat/completions"
+        headers = llama_headers() if kind == "llamacpp" else {}
+        model = ""
+
+    degraded = {"tools": False}
+
+    async def call_model(payload: dict) -> dict:
+        p = dict(payload)
+        if model:
+            p["model"] = model
+        async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=8)) as c:
+            r = await c.post(url, json=p, headers=headers)
+            if r.status_code != 200 and "tools" in p:
+                # 模型/服务不支持工具调用时降级为普通回答，并如实标记
+                degraded["tools"] = True
+                p.pop("tools", None)
+                p.pop("tool_choice", None)
+                r = await c.post(url, json=p, headers=headers)
+            if r.status_code != 200:
+                raise RuntimeError("上游模型服务返回错误 %s" % r.status_code)
+            try:
+                return r.json()
+            except Exception:
+                raise RuntimeError("模型服务返回的不是 JSON：%s 上可能不是 llama-server / Ollama" % url)
+
+    async def execute(name: str, args: dict) -> dict:
+        args = args if isinstance(args, dict) else {}
+        if name == "get_snapshot":
+            d = await snapshot()
+            proc = (d.get("processes") or [])
+            fg = next((p for p in proc if p.get("pid") == d.get("foreground_pid")), None)
+            gpu = d.get("gpu") if isinstance(d.get("gpu"), dict) else {}
+            return {
+                "cpu": d.get("cpu"), "mem_percent": d.get("mem_percent"),
+                "mem_used_mb": d.get("mem_used_mb"), "mem_total_mb": d.get("mem_total_mb"),
+                "process_count": d.get("process_count"),
+                "foreground": (fg or {}).get("name"),
+                "kernel_alive": d.get("kernel_alive"),
+                "model_loaded": d.get("model_loaded") or [],
+                "gpu": {k: gpu.get(k) for k in ("name", "mem_used_mb", "mem_total_mb",
+                                                "temp_c", "util") if k in gpu},
+            }
+        if name == "list_processes":
+            limit = args.get("limit", 10)
+            limit = 10 if not isinstance(limit, int) else max(1, min(limit, 30))
+            items = list(SNAP.all_processes())
+            key = (lambda x: -(x.get("mem_mb") or 0)) if args.get("sort") == "mem" \
+                else (lambda x: -(x.get("cpu") or 0))
+            items.sort(key=key)
+            return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
+                               "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
+                               "priority": p.get("priority")} for p in items[:limit]]}
+        if name == "find_process":
+            q = str(args.get("name") or "").strip().lower().replace(".exe", "")
+            if not q:
+                return {"error": "name 不能为空"}
+            items = [p for p in SNAP.all_processes()
+                     if q in str(p.get("name") or "").lower() or str(p.get("pid")) == q]
+            items.sort(key=lambda x: -(x.get("cpu") or 0))
+            return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
+                               "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
+                               "priority": p.get("priority")} for p in items[:10]]}
+        if name == "get_models":
+            m = await models()
+            return {"models": [x.get("key") for x in (m.get("models") or [])][:20],
+                    "loaded": m.get("loaded") or [],
+                    "cloud_ready": bool((m.get("cloud") or {}).get("ready")),
+                    "cloud_model": (m.get("cloud") or {}).get("model")}
+        if name == "get_scenes":
+            s = await scenes()
+            return {"items": s.get("scenes") or []}
+        if name == "tail_audit":
+            n = args.get("limit", 10)
+            n = 10 if not isinstance(n, int) else max(1, min(n, 40))
+            return {"items": security.audit_tail(n)}
+        return {"error": "未知工具: %s" % name}
+
+    security.audit("agent", target=target, rounds="?")
+    try:
+        out = await agent_mod.run(msgs, call_model, execute)
+    except Exception as exc:
+        return JSONResponse({"error": "智能体执行失败", "detail": str(exc)[:200]},
+                            status_code=502)
+    out["target"] = target
+    out["tools_supported"] = not degraded["tools"]
+    if degraded["tools"]:
+        out["reply"] = (out.get("reply") or "") + "\n\n（这个模型不支持工具调用，本轮只能按纯文本回答。）"
+    return out
 
 
 @app.get("/api/models")

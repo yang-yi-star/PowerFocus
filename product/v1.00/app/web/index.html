@@ -209,12 +209,17 @@
 
       <div class="panel">
         <div class="head">对话<span class="sp"></span>
+          <div class="seg" id="chat-mode" role="tablist">
+            <button class="seg-btn active" data-mode="chat" role="tab">聊天</button>
+            <button class="seg-btn" data-mode="agent" role="tab">智能体</button>
+          </div>
           <select id="chat-target" class="w130">
             <option value="cloud">云端模型</option>
             <option value="local">本地模型</option>
           </select>
         </div>
-        <div class="chat-list" id="chat-list"></div>
+        <div class="hint" id="agent-note" hidden>智能体能读本机数据（快照 / 进程 / 模型 / 场景 / 审计）；改系统的动作只列成按钮，你点一下才执行。</div>
+        <div class="chat-list" id="chat-list"><div class="chat-empty" id="chat-empty">选一个模型，从一句话开始。</div></div>
         <div class="compose">
           <input id="chat-input" placeholder="输入消息，Enter 发送">
           <button class="btn primary" id="chat-send">发送</button>

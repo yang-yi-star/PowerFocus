@@ -125,19 +125,20 @@
       "显式 -UpdaterIntegration 整跑沿用上一轮结论：PASS 20 / FAIL 0；进程级正常升级与坏新版回滚证据保留在测试目录。",
       "最终构建同一命令生成 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证和 SHA256SUMS；发布门禁验证 dist EXE 与更新包内 EXE 同哈希。",
       "MCP 元数据 0.13.0；默认只读工具实测 12 个；MCP ZIP 版本与缓存卫生经发布门禁复核。",
-      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。"
+      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。",
+      "内置智能体接线后复核：/api/agent 参数校验返回 400、本地无模型时返回 503 语义正确；模型页「聊天 / 智能体」切换、步骤摘要与建议动作卡渲染已逐项核对；本地后端自动识别（llama-server 8080 → Ollama 11434）在 8080 被其他程序占用时给出明确提示。"
     ]
   },
   "artifacts": {
     "exe": {
       "file": "dist/电脑算力调度中心.exe",
-      "bytes": 20627288,
-      "sha256": "b43a5b097f821270abd2864c7f566dedc25f2477ed92dda29c92f8701ebf89ae"
+      "bytes": 20642192,
+      "sha256": "46f8827d46429c8393cd7546997ba1de15cfae27e4ac51363181f7fd68e86fb7"
     },
     "update_zip": {
       "file": "dist/PowerFocus-v0.13.0-win-x64.zip",
-      "bytes": 20481599,
-      "sha256": "b8b7a094dcfc9c17df449a73207ea381a58cbedbbc7c4c86d0f0336b1172a4fa"
+      "bytes": 20496095,
+      "sha256": "e74d247c9883a15f136a9a77dbd1843ec747c4c92d0d605c8cf1ed5fef0d0879"
     },
     "mcp_zip": {
       "file": "dist/PowerFocus-MCP-v0.13.0.zip",
@@ -147,7 +148,7 @@
     "sbom": {
       "file": "dist/SBOM.cdx.json",
       "bytes": 24588,
-      "sha256": "de95a698ffdab959d107bcadda9ef7fd077841ba7937e1dd104bc2858607d1e1",
+      "sha256": "c1347e5e46515c410c646d442cc00a762915a8c506ffaed50f82aaa5dc0490ca",
       "specVersion": "1.7",
       "packages": 41
     }

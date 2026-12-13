@@ -615,3 +615,19 @@ test('G6 首次引导：未完成弹出，下一步推进，完成后落 onboard
   assert.ok(post, '完成引导必须落 onboarded 标记');
   assert.deepEqual(JSON.parse(post.init.body), { onboarded: true });
 });
+
+/* ---------------- H. 内置智能体（模型页） ---------------- */
+
+test('H1 模型页有聊天 / 智能体切换，且智能体说明写明“点一下才执行”', () => {
+  assert.match(HTML_SRC, /id="chat-mode"/);
+  assert.match(HTML_SRC, /data-mode="agent"/);
+  assert.match(HTML_SRC, /id="agent-note"/);
+  assert.match(HTML_SRC, /你点一下才执行/);
+});
+
+test('H2 智能体只走 /api/agent，动作按钮复用 runCommand（不自己发命令）', () => {
+  assert.match(APP_SRC, /api\('\/api\/agent'/);
+  assert.match(APP_SRC, /runCommand\(p\.action/);
+  // 破坏性动作不得出现在前端智能体入口
+  assert.doesNotMatch(APP_SRC, /proposalExtra[\s\S]{0,400}kill_process/);
+});

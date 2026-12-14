@@ -28,7 +28,7 @@
     "app\\version.py": "发布版本真源解析：VERSION.json / Release tag / 开发态",
     "app\\update_manager.py": "固定 GitHub Release 检查、受控下载、哈希与更新包复验、独立更新程序交接",
     "app\\updater.ps1": "主程序退出后的 EXE/附件备份替换、新版健康检查、失败回滚与结果落盘",
-    "app\\VERSION.json": "当前发行版本 v0.13.0，构建与安装器共用"
+    "app\\VERSION.json": "当前发行版本 v0.14.0，构建与安装器共用"
   },
   "dependencies": {
     "runtime": [
@@ -84,10 +84,10 @@
   "lineage": "product-first-release",
   "portable": true,
   "runtime_isolated": true,
-  "release_version": "0.13.0",
+  "release_version": "0.14.0",
   "validation_history": {
     "date": "2026-11-05",
-    "note": "以下为历史基线验收记录，不代表 v0.13.0 本轮验收结果。",
+    "note": "以下为历史基线验收记录，不代表 v0.14.0 本轮验收结果。",
     "checks": [
       "exe 19.3MB 启动成功，WebView2 窗口标题正确",
       "API health / snapshot / parse / command 全链路通过",
@@ -114,41 +114,41 @@
     ]
   },
   "verified": {
-    "date": "2026-12-13",
-    "status": "passed_with_release_and_ui_boundaries",
+    "date": "2026-12-14",
+    "status": "passed_v0_14_0_agent_and_ia",
     "checks": [
-      "完整 tests/run-tests.ps1：PASS 19 / FAIL 0；185 个 PowerShell 语法、273 项 pytest、前端 36+46 项及其余行为组全部通过。",
-      "界面重构（4 主项 + 维护折叠组、场景并入调度）后重新构建并实机启动：/api/health = v0.13.0 / v1.00 / v0.13 / ready=true / frozen=true，服务端返回的页面已含新导航与新节点。",
-      "同一服务端页面在 Chromium 中逐页渲染并截图核对：首页（仪表数字、TOP8 对齐、建议下一步）、调度（场景卡片 + 进程表）、模型（OpenAI 兼容端点）、安全（防护基线 10 行不再裁切）、设置（表单两列布局）、关于（维护组自动展开 + 徽章）。",
-      "界面语言重写（v3.1 安静工作台）后以 ?theme=light 与 ?theme=dark 分别渲染核对首页、调度、模型、安全、设置五页：无面板描边、单一强调色、KPI 合并为数据带、TOP 列表去掉彩色进度线、场景按钮不再抢强调色、模型页对话区高度正常。",
-      "本轮同时修掉三个既有界面缺陷：页头 CPU/内存数字从不更新（只动进度条）、TOP8 网格 4 列配 3 个子元素导致名称与数值重叠、面板在纵向 flex 中被压扁导致正文被裁。",
-      "显式 -UpdaterIntegration 整跑沿用上一轮结论：PASS 20 / FAIL 0；进程级正常升级与坏新版回滚证据保留在测试目录。",
-      "最终构建同一命令生成 EXE、自动更新 ZIP、MCP ZIP、VERSION、SBOM、许可证和 SHA256SUMS；发布门禁验证 dist EXE 与更新包内 EXE 同哈希。",
-      "MCP 元数据 0.13.0；默认只读工具实测 12 个；MCP ZIP 版本与缓存卫生经发布门禁复核。",
-      "Ruff All checks passed；pip check 通过；pip list --outdated=[]；Python/JavaScript/PowerShell 语法通过。",
-      "内置智能体接线后复核：/api/agent 参数校验返回 400、本地无模型时返回 503 语义正确；模型页「聊天 / 智能体」切换、步骤摘要与建议动作卡渲染已逐项核对；本地后端自动识别（llama-server 8080 → Ollama 11434）在 8080 被其他程序占用时给出明确提示。"
+      "Python 278 项（删去随重复 MCP 实现一并移除的 10 项）、前端 38 项全绿；ruff All checks passed。",
+      "发布门禁 tools/check_release.py：PASS release=v0.14.0 kernel=v0.13 metadata consistent。",
+      "构建产物同批生成：EXE 19.7MB、PowerFocus-v0.14.0-win-x64.zip、PowerFocus-MCP-v0.14.0.zip、SBOM、许可证与 SHA256SUMS；本文件记录的三项哈希由构建后实测回填。",
+      "实机启动冻结 EXE：/api/health = v0.14.0 / v1.00 / v0.13 / ready=true / frozen=true / port=18080；/api/snapshot 返回真实 CPU% 与内存 MB。",
+      "/api/mcp/status 在冻结环境返回 200 且命中真实发行物：v0.14.0、协议 2026-07-28、命令指向 E:/PowerFocus/mcp/powerfocus_mcp/server.py（修复前该端点 500，原因是 __file__.parents[3] 在 PyInstaller 解包目录越界）。",
+      "既有 MCP 发行物 stdio 实测：initialize 返回 protocolVersion 2026-07-28 / available 12；tools/list 返回 12 个只读工具；pf_health 穿透到运行中的应用并回传真实状态。",
+      "智能体只读链路实测（Ollama qwen3:8b-fast）：11 秒返回内存 51.1% / CPU 10.2%，step=get_snapshot ok。",
+      "智能体自主执行链路实测：输入“内存有点高吧，看着办”，steps=get_snapshot → list_processes → accelerate，executed 记录 action=trim_memory，摘要“清理内存 ✓：释放物理内存约 1680.2 MB”，30 秒完成。",
+      "界面截图核对：对话页默认“本地模型”、一级入口仅 对话/首页/调度/模型、维护折叠组收纳其余五页；模型页 MCP 卡片显示 v0.14.0 与启动命令。",
+      "未做的事（如实声明）：云端模型链路因 key 返回 401 仍不可用；未向 GitHub 打 v0.14.0 tag、未创建 Release；旧版本验收细节见 git tag v0.13.0。"
     ]
   },
   "artifacts": {
     "exe": {
       "file": "dist/电脑算力调度中心.exe",
-      "bytes": 20642192,
-      "sha256": "46f8827d46429c8393cd7546997ba1de15cfae27e4ac51363181f7fd68e86fb7"
+      "bytes": 20649667,
+      "sha256": "984881e67d94100d9938b18542e999561b9ac2cca5c5038d1580b8092cc1664f"
     },
     "update_zip": {
-      "file": "dist/PowerFocus-v0.13.0-win-x64.zip",
-      "bytes": 20496095,
-      "sha256": "e74d247c9883a15f136a9a77dbd1843ec747c4c92d0d605c8cf1ed5fef0d0879"
+      "file": "dist/PowerFocus-v0.14.0-win-x64.zip",
+      "bytes": 20504252,
+      "sha256": "b69fb049fe02883778a5f5b387407830d30c3dcaee24e0127eea70db9127450d"
     },
     "mcp_zip": {
-      "file": "dist/PowerFocus-MCP-v0.13.0.zip",
-      "bytes": 36433,
-      "sha256": "146e123f82adeba08df4172d3b35ec13bde2ab0157627e77adf8f092620ca8b8"
+      "file": "dist/PowerFocus-MCP-v0.14.0.zip",
+      "bytes": 36442,
+      "sha256": "d8da88994214eed63440c2dfb48a49b4585e17af5484db587935306d2432088d"
     },
     "sbom": {
       "file": "dist/SBOM.cdx.json",
       "bytes": 24588,
-      "sha256": "c1347e5e46515c410c646d442cc00a762915a8c506ffaed50f82aaa5dc0490ca",
+      "sha256": "95b20e48f3964a1b3796f7b4806c325556f089747c17e28a20f3f5a8f400e68f",
       "specVersion": "1.7",
       "packages": 41
     }

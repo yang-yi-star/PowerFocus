@@ -143,9 +143,9 @@
 
   /* 键盘：1-8 切换视图、[ 折叠侧栏；输入控件聚焦或弹窗打开时不劫持。
      v0.13.0 起一级导航收敛为 4 主项 + 维护组，数字键按导航可见顺序编号。 */
-  const VIEW_ORDER = ['overview', 'processes', 'models', 'security',
+  const VIEW_ORDER = ['chat', 'overview', 'processes', 'models', 'security',
     'bootstrap', 'logs', 'settings', 'about'];
-  const MAINT_VIEWS = ['bootstrap', 'logs', 'settings', 'about'];
+  const MAINT_VIEWS = ['security', 'bootstrap', 'logs', 'settings', 'about'];
   function onKeydown(e) {
     const t = e.target;
     if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
@@ -268,7 +268,7 @@
       }
     } catch (_) { /* file:// 或受限环境下忽略 */ }
     if (name === 'processes' && !sceneLoaded) loadScenes();
-    if (name === 'models') refreshModels();
+    if (name === 'models') { refreshModels(); refreshMcp(false); }
     if (name === 'security') { refreshSecurity(); if (!scanLoaded) refreshScan(); }
     if (name === 'bootstrap' && !bootstrapLoaded) loadBootstrap();
     if (name === 'settings' && !settingsLoaded) loadSettings();
@@ -655,11 +655,12 @@
   }
 
   /* ---------------- 智能体：模型能看到本机，但改系统要你点头 ---------------- */
-  let chatMode = 'chat';
+  let chatMode = 'agent';
   const TOOL_LABEL = {
     get_snapshot: '读整机快照', list_processes: '查进程占用', find_process: '找进程',
     get_models: '查模型状态', get_scenes: '查调度场景', tail_audit: '查审计记录',
-    propose_action: '提动作建议'
+    propose_action: '提动作建议', accelerate: '执行加速', focus_process: '调整聚焦',
+    control_router: '模型服务'
   };
   const ACTION_LABEL = {
     focus: '聚焦进程', unfocus: '解除聚焦', set_power_plan: '切换电源方案',
@@ -678,12 +679,12 @@
     if (empty) {
       empty.textContent = '';
       const lines = chatMode === 'agent'
-        ? ['它先读本机快照、进程、模型与审计，再回答。', '改系统的动作只会列成按钮，你点一下才执行。']
+        ? ['说一句你要做什么，它自己看数据、自己动手。', '可逆动作直接执行并记审计；破坏性动作不在它能力里。']
         : ['选一个模型，从一句话开始。'];
       lines.forEach((t) => empty.appendChild(el('div', { text: t })));
     }
     $('chat-input').placeholder = chatMode === 'agent'
-      ? '问它这台机器现在怎么样，或让它给调度建议'
+      ? '比如：游戏有点卡 / 帮我腾点内存 / 起个模型服务'
       : '输入消息，Enter 发送';
   }
 
@@ -742,14 +743,16 @@
     const wait = el('div', { class: 'sys', text: '正在看本机数据…' });
     body.appendChild(wait);
     const target = $('chat-target').value;
+    const autoBox = $('agent-autonomy');
+    const autonomy = !!(autoBox && autoBox.checked);
     try {
       const r = await api('/api/agent', { method: 'POST', timeout: 300000,
-        body: { target: target, messages: chatHistory } });
+        body: { target: target, messages: chatHistory, autonomy: autonomy } });
       wait.remove();
       (r.steps || []).forEach((s) => {
-        const line = el('div', { class: 'step' + (s.ok ? '' : ' bad') });
+        const line = el('div', { class: 'step' + (s.ok ? '' : ' bad') + (s.executed ? ' exec' : '') });
         line.appendChild(el('span', { class: 'step-tool', text: TOOL_LABEL[s.tool] || s.tool }));
-        line.appendChild(el('span', { class: 'step-sum', text: s.summary || '' }));
+        line.appendChild(el('span', { class: 'step-sum', text: (s.executed ? '✓ ' : '') + (s.summary || '') }));
         steps.appendChild(line);
       });
       body.textContent = r.reply || '（没有回答）';
@@ -763,6 +766,22 @@
       wait.textContent = e.message || String(e);
     }
     $('chat-list').scrollTop = $('chat-list').scrollHeight;
+  }
+
+  async function refreshMcp(showToast) {
+    try {
+      const r = await api('/api/mcp/status');
+      const ep = $('mcp-endpoint');
+      if (ep && r.command) ep.textContent = r.command;
+      const pr = $('mcp-proto');
+      if (pr && r.protocol) pr.textContent = 'stdio · ' + r.protocol;
+      const tl = $('mcp-tools');
+      if (tl) tl.textContent = r.version ? ('v' + r.version + ' · 只读 12 项 + 写操作逐次确认')
+        : '未找到 mcp/ 发行物（把 MCP ZIP 解压到程序同级即可）';
+      if (showToast) toast('MCP 发行物就绪：v' + (r.version || '?'), 'ok');
+    } catch (e) {
+      if (showToast) toast(e.message || String(e), 'err');
+    }
   }
 
   /* ---------------- 安全态势 ---------------- */
@@ -1803,6 +1822,24 @@
           () => toast('复制失败，请手动选中地址', 'err'));
       } else {
         toast('当前环境不支持自动复制：' + url, 'err');
+      }
+    });
+    const mcpRefresh = $('mcp-refresh');
+    if (mcpRefresh) mcpRefresh.addEventListener('click', () => refreshMcp(true));
+    const mcpCopy = $('mcp-copy');
+    if (mcpCopy) mcpCopy.addEventListener('click', () => {
+      const url = (($('mcp-endpoint') && $('mcp-endpoint').textContent) || '').trim();
+      if (url && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => toast('已复制端点：' + url, 'ok'),
+                                               () => toast('复制失败，请手动选中', 'err'));
+      }
+    });
+    const mcpToken = $('mcp-token');
+    if (mcpToken) mcpToken.addEventListener('click', () => {
+      if (!TOKEN) { toast('令牌未注入，无法复制', 'err'); return; }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(TOKEN).then(() => toast('已复制令牌，粘贴到 MCP 客户端的 X-PF-Token 头', 'ok'),
+                                                  () => toast('复制失败，请手动从本机令牌文件读取', 'err'));
       }
     });
     const footCheck = $('foot-check');

@@ -340,6 +340,16 @@ app = FastAPI(title=PRODUCT_NAME, version=APP_VERSION,
 _MW_HOLDER = {}
 
 
+@app.on_event("startup")
+async def _start_samplers():
+    """无论谁拉起应用（EXE / uvicorn / serve_only），采样线程都必须活着。
+
+    否则 /api/snapshot 与 MCP 的 pf_snapshot 会长期返回 0，
+    智能体看到的是一台"假机器"——这比报错更危险。
+    """
+    start_background()
+
+
 class _SecurityMW(security.SecurityMiddleware):
     """持有实例引用，供 /api/selfcheck 清零自身触发的限流计数。"""
 
@@ -619,6 +629,32 @@ async def local_backend() -> tuple[str, str]:
                 pass
     _LOCAL_BACKEND.update(ts=now, base=base, kind=kind)
     return base, kind
+
+
+async def local_model_name(base: str, kind: str) -> str:
+    """Ollama 的 OpenAI 兼容接口必须带 model，缺了直接 400。
+
+    选模型的口径：环境变量 POWERFOCUS_OLLAMA_MODEL 优先；
+    否则挑一个"大概率支持工具调用"的模型（qwen3 / llama3.x），最后退回第一个。
+    """
+    if kind != "ollama":
+        return ""                      # llama-server 用已载入的模型，不需要传
+    env = (os.environ.get("POWERFOCUS_OLLAMA_MODEL") or "").strip()
+    if env:
+        return env
+    try:
+        async with httpx.AsyncClient(timeout=3) as c:
+            r = await c.get(base + "/api/tags")
+            names = [m.get("name") for m in (r.json().get("models") or []) if m.get("name")]
+    except Exception:
+        return ""
+    if not names:
+        return ""
+    for pref in ("qwen3", "qwen2.5", "llama3.2", "llama3.1", "gemma2"):
+        for n in names:
+            if n.lower().startswith(pref) and "embed" not in n.lower() and "bge" not in n.lower():
+                return n
+    return names[0]
 
 
 # ---------- GPU 温度 / 降频 / 功耗（复用系统 nvidia-smi，不引入 pynvml 依赖） ----------
@@ -1098,8 +1134,15 @@ async def chat(req: Request):
         headers = {"Authorization": "Bearer " + cfg["api_key"]}
     else:
         base, kind = await local_backend()
+        if kind == "unknown":
+            raise HTTPException(503, "本地没有可用的模型服务：8080（llama-server）与 11434（Ollama）都没响应")
         url = base + "/v1/chat/completions"
         headers = llama_headers() if kind == "llamacpp" else {}
+        if kind == "ollama":
+            m = await local_model_name(base, kind)
+            if not m:
+                raise HTTPException(503, "Ollama 在跑但没有可用模型：先 ollama pull qwen3:8b")
+            body["model"] = m
 
     security.audit("chat", target=target, stream=str(bool(body.get("stream"))))
     if not body.get("stream"):
@@ -1124,6 +1167,173 @@ async def chat(req: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------- 智能体工具实现：HTTP /api/agent 与 MCP 共用同一份真源 ----------
+async def agent_read(name: str, args: dict) -> dict:
+    args = args if isinstance(args, dict) else {}
+    if name == "get_snapshot":
+        d = await snapshot()
+        proc = (d.get("processes") or [])
+        fg = next((p for p in proc if p.get("pid") == d.get("foreground_pid")), None)
+        gpu = d.get("gpu") if isinstance(d.get("gpu"), dict) else {}
+        return {
+            "cpu": d.get("cpu"), "mem_percent": d.get("mem_percent"),
+            "mem_used_mb": d.get("mem_used_mb"), "mem_total_mb": d.get("mem_total_mb"),
+            "process_count": d.get("process_count"),
+            "foreground": (fg or {}).get("name"),
+            "kernel_alive": d.get("kernel_alive"),
+            "model_loaded": d.get("model_loaded") or [],
+            "gpu": {k: gpu.get(k) for k in ("name", "mem_used_mb", "mem_total_mb",
+                                            "temp_c", "util") if k in gpu},
+        }
+    if name == "list_processes":
+        limit = args.get("limit", 10)
+        limit = 10 if not isinstance(limit, int) else max(1, min(limit, 30))
+        items = list(SNAP.all_processes())
+        key = (lambda x: -(x.get("mem_mb") or 0)) if args.get("sort") == "mem" \
+            else (lambda x: -(x.get("cpu") or 0))
+        items.sort(key=key)
+        return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
+                           "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
+                           "priority": p.get("priority")} for p in items[:limit]]}
+    if name == "find_process":
+        q = str(args.get("name") or "").strip().lower().replace(".exe", "")
+        if not q:
+            return {"error": "name 不能为空"}
+        items = [p for p in SNAP.all_processes()
+                 if q in str(p.get("name") or "").lower() or str(p.get("pid")) == q]
+        items.sort(key=lambda x: -(x.get("cpu") or 0))
+        return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
+                           "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
+                           "priority": p.get("priority")} for p in items[:10]]}
+    if name == "get_models":
+        m = await models()
+        return {"models": [x.get("key") for x in (m.get("models") or [])][:20],
+                "loaded": m.get("loaded") or [],
+                "cloud_ready": bool((m.get("cloud") or {}).get("ready")),
+                "cloud_model": (m.get("cloud") or {}).get("model")}
+    if name == "get_scenes":
+        s = await scenes()
+        return {"items": s.get("scenes") or []}
+    if name == "tail_audit":
+        n = args.get("limit", 10)
+        n = 10 if not isinstance(n, int) else max(1, min(n, 40))
+        return {"items": security.audit_tail(n)}
+    return {"error": "未知工具: %s" % name}
+
+
+async def agent_act(name: str, args: dict) -> dict:
+    """动作工具 → 命令总线。只接受可逆的低风险动作，破坏性动作不在表里。"""
+    args = args if isinstance(args, dict) else {}
+    cmd: dict = {}
+    if name == "accelerate":
+        act = str(args.get("action") or "")
+        if act == "trim_memory":
+            cmd["action"] = "trim_memory"
+        elif act == "set_power_plan":
+            cmd["action"] = "set_power_plan"
+            cmd["plan"] = args.get("plan") if args.get("plan") in ("high", "balanced") else "high"
+        elif act == "apply_scene":
+            scene = str(args.get("scene") or "").strip()
+            if not scene:
+                return {"error": "apply_scene 需要 scene"}
+            cmd["action"] = "apply_scene"
+            cmd["scene"] = scene
+        elif act == "boost_model":
+            cmd["action"] = "boost_model"
+            if args.get("model"):
+                cmd["model"] = str(args.get("model"))
+        else:
+            return {"error": "未知加速动作: %s" % act}
+    elif name == "focus_process":
+        if args.get("unfocus"):
+            cmd["action"] = "unfocus"
+        else:
+            cmd["action"] = "focus"
+            pname = re.sub(r"\.(exe|com|bat|cmd|scr)$", "",
+                           str(args.get("process_name") or ""), flags=re.I)
+            if pname:
+                cmd["process_name"] = pname
+            if isinstance(args.get("pid"), int):
+                cmd["pid"] = args["pid"]
+            if not pname and "pid" not in cmd:
+                return {"error": "focus 需要 process_name 或 pid"}
+            cmd["level"] = args.get("level") if args.get("level") in ("high", "mid", "low") else "high"
+    elif name == "control_router":
+        cmd["action"] = "start_router" if args.get("action") == "start" else "stop_router"
+        if cmd["action"] == "stop_router":
+            cmd.pop("model", None)
+        elif args.get("model"):
+            cmd["model"] = str(args.get("model"))
+    else:
+        return {"error": "未知动作工具: %s" % name}
+
+    if cmd.get("action") not in ALLOWED_ACTIONS:
+        return {"error": "动作不在白名单: %s" % cmd.get("action")}
+    if str(cmd.get("process_name") or "").lower() in SYSTEM_CRITICAL:
+        return {"error": "系统关键进程，拒绝操作"}
+    try:
+        ok, text = await bus_call(cmd, timeout=60)
+    except Exception as exc:
+        return {"error": "动作下发失败: %s" % str(exc)[:160]}
+    security.audit("agent_action", action=str(cmd.get("action")), ok=str(ok),
+                   result=str(text)[:120], source="agent")
+    return {"ok": ok, "text": text, "action": cmd.get("action")}
+
+
+def _mcp_root():
+    """定位 MCP 发行物所在的仓库根（含 mcp/powerfocus_mcp/server.py）。
+
+    冻结后 __file__ 指向 PyInstaller 解包目录，parents[3] 会越界，
+    所以按环境变量 → 源码树 → EXE 同级 / 上一级 依次探测，全部失败也不抛异常。
+    """
+    cands = []
+    env = os.environ.get("POWERFOCUS_ROOT")
+    if env:
+        cands.append(Path(env))
+    try:
+        if not _frozen():
+            cands.append(Path(__file__).resolve().parents[3])
+        else:
+            exe_dir = Path(sys.executable).resolve().parent
+            # 发布场景：MCP ZIP 解压到 EXE 同级；开发场景：dist 在仓库 product/v1.00 下，
+            # 真实发行物在仓库根的 mcp/ 里，所以向上多探两级。
+            cands.extend([exe_dir, exe_dir.parent,
+                          exe_dir.parent.parent, exe_dir.parent.parent.parent])
+    except Exception:
+        pass
+    for c in cands:
+        try:
+            if (c / "mcp" / "powerfocus_mcp" / "server.py").exists():
+                return c
+        except Exception:
+            continue
+    return cands[0] if cands else None
+
+
+@app.get("/api/mcp/status")
+async def mcp_status():
+    """MCP 由独立 stdio 发行物（仓库 mcp/）提供，这里只回元数据给界面展示。
+
+    不在应用进程里再实现一套 MCP：那会造出两套工具名和两套权限模型，
+    外部客户端接入时必然打架。应用只做宿主，MCP 由 mcp/powerfocus_mcp 负责。
+    """
+    info = {"mode": "stdio", "version": "", "protocol": "",
+            "requires_app": True, "command": "", "server_path": ""}
+    root = _mcp_root()
+    if root is not None:
+        server_path = root / "mcp" / "powerfocus_mcp" / "server.py"
+        info["server_path"] = str(server_path)
+        try:
+            d = json.loads((root / "mcp" / "VERSION.json").read_text(encoding="utf-8-sig"))
+            info["version"] = d.get("mcp_version") or ""
+            info["protocol"] = d.get("default_protocol_version") or ""
+            info["requires_app"] = bool(d.get("requires_running_app"))
+        except Exception:
+            pass
+        info["command"] = 'python "%s"' % server_path
+    return info
 
 
 @app.post("/api/agent")
@@ -1155,7 +1365,9 @@ async def agent_turn(req: Request):
             raise HTTPException(503, "本地没有可用的模型服务：8080（llama-server）与 11434（Ollama）都没响应")
         url = base + "/v1/chat/completions"
         headers = llama_headers() if kind == "llamacpp" else {}
-        model = ""
+        model = await local_model_name(base, kind)
+        if kind == "ollama" and not model:
+            raise HTTPException(503, "Ollama 在跑但没有可用模型：先 ollama pull qwen3:8b")
 
     degraded = {"tools": False}
 
@@ -1179,60 +1391,12 @@ async def agent_turn(req: Request):
                 raise RuntimeError("模型服务返回的不是 JSON：%s 上可能不是 llama-server / Ollama" % url)
 
     async def execute(name: str, args: dict) -> dict:
-        args = args if isinstance(args, dict) else {}
-        if name == "get_snapshot":
-            d = await snapshot()
-            proc = (d.get("processes") or [])
-            fg = next((p for p in proc if p.get("pid") == d.get("foreground_pid")), None)
-            gpu = d.get("gpu") if isinstance(d.get("gpu"), dict) else {}
-            return {
-                "cpu": d.get("cpu"), "mem_percent": d.get("mem_percent"),
-                "mem_used_mb": d.get("mem_used_mb"), "mem_total_mb": d.get("mem_total_mb"),
-                "process_count": d.get("process_count"),
-                "foreground": (fg or {}).get("name"),
-                "kernel_alive": d.get("kernel_alive"),
-                "model_loaded": d.get("model_loaded") or [],
-                "gpu": {k: gpu.get(k) for k in ("name", "mem_used_mb", "mem_total_mb",
-                                                "temp_c", "util") if k in gpu},
-            }
-        if name == "list_processes":
-            limit = args.get("limit", 10)
-            limit = 10 if not isinstance(limit, int) else max(1, min(limit, 30))
-            items = list(SNAP.all_processes())
-            key = (lambda x: -(x.get("mem_mb") or 0)) if args.get("sort") == "mem" \
-                else (lambda x: -(x.get("cpu") or 0))
-            items.sort(key=key)
-            return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
-                               "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
-                               "priority": p.get("priority")} for p in items[:limit]]}
-        if name == "find_process":
-            q = str(args.get("name") or "").strip().lower().replace(".exe", "")
-            if not q:
-                return {"error": "name 不能为空"}
-            items = [p for p in SNAP.all_processes()
-                     if q in str(p.get("name") or "").lower() or str(p.get("pid")) == q]
-            items.sort(key=lambda x: -(x.get("cpu") or 0))
-            return {"items": [{"pid": p.get("pid"), "name": p.get("name"),
-                               "cpu": p.get("cpu"), "mem_mb": p.get("mem_mb"),
-                               "priority": p.get("priority")} for p in items[:10]]}
-        if name == "get_models":
-            m = await models()
-            return {"models": [x.get("key") for x in (m.get("models") or [])][:20],
-                    "loaded": m.get("loaded") or [],
-                    "cloud_ready": bool((m.get("cloud") or {}).get("ready")),
-                    "cloud_model": (m.get("cloud") or {}).get("model")}
-        if name == "get_scenes":
-            s = await scenes()
-            return {"items": s.get("scenes") or []}
-        if name == "tail_audit":
-            n = args.get("limit", 10)
-            n = 10 if not isinstance(n, int) else max(1, min(n, 40))
-            return {"items": security.audit_tail(n)}
-        return {"error": "未知工具: %s" % name}
+        return await agent_read(name, args)
 
-    security.audit("agent", target=target, rounds="?")
+    autonomy = body.get("autonomy") is True
+    security.audit("agent", target=target, rounds="?", autonomy=str(autonomy))
     try:
-        out = await agent_mod.run(msgs, call_model, execute)
+        out = await agent_mod.run(msgs, call_model, execute, act=agent_act, autonomy=autonomy)
     except Exception as exc:
         return JSONResponse({"error": "智能体执行失败", "detail": str(exc)[:200]},
                             status_code=502)

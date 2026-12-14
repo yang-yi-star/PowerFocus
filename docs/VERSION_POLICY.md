@@ -67,6 +67,7 @@
 | `v0.11.1` | PATCH | 双专家遗留缺陷清零（F4/F7/F8/F3、B7-B30 主要项）+ 通用化（模型预设三层查找与存在性过滤） |
 | `v0.12.0` | MINOR | 温度采集落盘（temp_log + `/api/temp`）、真实病毒扫描 API + MCP 新增 `pf_security_scan`/`pf_security_scan_status`（默认只读 11 个工具）、内核 v0.12 判据重写（清场永不杀进程）+ v0.13 配套应用声明、打包跟随 current.json 修复 |
 | `v0.13.0` | MINOR | 训练接管 MCP、boost 契约修复、统一推理配置、依赖成套升级、当前内核严格打包、Release 原子化，以及受控下载、独立安装、健康检查与失败回滚的自动更新闭环（默认只读 12 个工具） |
+| `v0.14.0` | MINOR | 内置智能体升级为可自主执行（accelerate / focus_process / control_router + autonomy 开关 + 结果入审计）、修复快照采样未启动与本地模型缺 model 参数两个真 bug、界面一级入口收敛为「对话 / 首页 / 调度 / 模型」（其余入维护折叠组）、对话页成为默认首页、MCP 沿用独立 stdio 发行物不在应用内重复实现 |
 
 > 注：`cfe0ffd`（第二批阶段一 + 开源合规治理）合入 main 时按规则未单独发版，
 > 其内容并入首个包含它的 Release，即 `v0.11.0`；这样 tag 与 exe 源码保持一对一对齐。

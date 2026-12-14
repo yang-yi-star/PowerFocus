@@ -346,5 +346,5 @@ export function loadApp(repoRoot, opts = {}) {
   return { pf, env: { document, localStorage, fetchCalls, sandbox }, source };
 }
 
-export const VIEW_ORDER_EXPECTED = ['overview', 'processes', 'models', 'security', 'bootstrap', 'logs', 'settings', 'about'];
+export const VIEW_ORDER_EXPECTED = ['chat', 'overview', 'processes', 'models', 'security', 'bootstrap', 'logs', 'settings', 'about'];
 export const WEB_REL = path.join('product', 'v1.00', 'app', 'web');

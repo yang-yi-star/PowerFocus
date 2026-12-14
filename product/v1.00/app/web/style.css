@@ -469,6 +469,18 @@ input:focus, select:focus, textarea:focus {
 .compose { display: flex; gap: 8px; padding-top: 10px; }
 .compose input { flex: 1; }
 
+/* ---------------- 对话：主入口，单列居中，不做两栏 ---------------- */
+.chatwrap { max-width: 860px; margin: 0 auto; }
+.chatpanel { display: flex; flex-direction: column; }
+.chatpanel .chat-list { height: min(62vh, 620px); }
+.autonomy {
+  display: inline-flex; align-items: center; gap: 5px; font-size: var(--pf-fs-xs);
+  color: var(--pf-text-secondary); cursor: pointer; user-select: none; margin-right: 8px;
+}
+.autonomy input { accent-color: var(--pf-accent); }
+.step.exec .step-tool { color: var(--pf-ok, #1a7f37); }
+.step.exec .step-sum { color: var(--pf-text-primary); }
+
 /* ---------------- 场景：三张平铺，不做大卡片 ---------------- */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .scene {

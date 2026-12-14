@@ -177,9 +177,14 @@ test('E2 视图契约：VIEW_ORDER 与 index.html 的 data-view 一一对应', (
 
 test('E2b 信息架构：4 个一级入口 + 维护折叠组，场景并入调度页', () => {
   const navSection = HTML_SRC.slice(HTML_SRC.indexOf('<nav>'), HTML_SRC.indexOf('</nav>'));
-  const navViews = [...navSection.matchAll(/class="navbtn(?: active)?" data-view="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(navViews, ['overview', 'processes', 'models', 'security', 'bootstrap', 'logs', 'settings', 'about'],
-    '侧栏顺序即数字键顺序，改了要同步 VIEW_ORDER');
+  const firstLevel = navSection.slice(0, navSection.indexOf('id="grp-maint"'));
+  const topViews = [...firstLevel.matchAll(/class="navbtn(?: active)?" data-view="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(topViews, ['chat', 'overview', 'processes', 'models'],
+    '一级入口只保留对话 / 设备 / 调度 / 模型，其余低频页面收进维护组');
+  const grpSection = navSection.slice(navSection.indexOf('id="grp-maint-body"'));
+  const grpViews = [...grpSection.matchAll(/class="navbtn(?: active)?" data-view="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(grpViews, ['security', 'bootstrap', 'logs', 'settings', 'about'],
+    '维护组顺序即低频页面顺序');
   assert.ok(/id="grp-maint"/.test(navSection), '缺少维护组折叠按钮');
   assert.ok(/id="grp-maint-body" hidden/.test(navSection), '维护组默认应收起（低频页面放后台）');
   assert.ok(!/data-view="scenes"/.test(HTML_SRC), '场景不该再占一级页面');
@@ -618,11 +623,15 @@ test('G6 首次引导：未完成弹出，下一步推进，完成后落 onboard
 
 /* ---------------- H. 内置智能体（模型页） ---------------- */
 
-test('H1 模型页有聊天 / 智能体切换，且智能体说明写明“点一下才执行”', () => {
+test('H1 对话页是主入口，智能体默认开启并可自主执行可逆动作', () => {
+  assert.match(HTML_SRC, /class="view active" data-view="chat"/);
   assert.match(HTML_SRC, /id="chat-mode"/);
-  assert.match(HTML_SRC, /data-mode="agent"/);
+  assert.match(HTML_SRC, /data-mode="agent" role="tab">智能体/);
   assert.match(HTML_SRC, /id="agent-note"/);
-  assert.match(HTML_SRC, /你点一下才执行/);
+  assert.match(HTML_SRC, /id="agent-autonomy" checked/,
+    '自主执行是这一版的核心开关，默认开启');
+  assert.match(HTML_SRC, /破坏性动作不在它的能力范围里/,
+    '说明文案要点明破坏性动作不在能力范围');
 });
 
 test('H2 智能体只走 /api/agent，动作按钮复用 runCommand（不自己发命令）', () => {

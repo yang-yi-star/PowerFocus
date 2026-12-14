@@ -114,15 +114,89 @@ PROPOSE_TOOL = {
     },
 }
 
-TOOL_SCHEMAS = READ_TOOLS + [PROPOSE_TOOL]
+# 动作类工具：只在自主模式（autonomy=True）下由智能体直接执行；
+# 普通模式下退化为建议卡，交用户点确认。破坏性动作永远不在这张表里。
+ACT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "accelerate",
+            "description": (
+                "直接执行一个加速动作：清理内存、切换电源方案、套用调度场景、或给模型做加速方案。"
+                "只在你有明确依据（CPU/内存/进程数据）时才调用，一次一个动作。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": ["trim_memory", "set_power_plan", "apply_scene", "boost_model"]},
+                    "plan": {"type": "string", "enum": ["high", "balanced"]},
+                    "scene": {"type": "string", "description": "场景名，apply_scene 时必填"},
+                    "model": {"type": "string", "description": "模型 key，boost_model 时可选"},
+                    "reason": {"type": "string", "description": "为什么做这件事，一句话"},
+                },
+                "required": ["action", "reason"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "focus_process",
+            "description": "把某个进程提到前台优先级，或解除聚焦。用于用户说“让游戏更流畅”“让编译更快”这类诉求。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "process_name": {"type": "string", "description": "进程名，不含 .exe"},
+                    "pid": {"type": "integer"},
+                    "level": {"type": "string", "enum": ["high", "mid", "low"]},
+                    "unfocus": {"type": "boolean", "description": "true 表示解除聚焦"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["reason"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_router",
+            "description": "启动或停止本地模型服务（llama-server）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["start", "stop"]},
+                    "model": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["action", "reason"],
+            },
+        },
+    },
+]
+
+TOOL_SCHEMAS = READ_TOOLS + ACT_TOOLS + [PROPOSE_TOOL]
 TOOL_NAMES = {t["function"]["name"] for t in TOOL_SCHEMAS}
+ACT_NAMES = {t["function"]["name"] for t in ACT_TOOLS}
 PROPOSE_ACTIONS = set(PROPOSE_TOOL["function"]["parameters"]["properties"]["action"]["enum"])
 
 AGENT_SYSTEM = (
-    "你是这台 Windows 电脑的算力调度助手。先用工具看真实数据，再回答，不要凭印象猜。"
-    "能用数字说话就用数字（CPU%、内存 MB、显存 MB）。"
-    "需要改动系统时只调用 propose_action 提建议，一次只提一个最该做的，并说明原因；"
-    "不要声称你已经执行了它。回答用中文，简洁，不超过 6 行。"
+    "你是这台 Windows 电脑的算力调度助手，拥有直接操作系统的工具。"
+    "先用工具看真实数据，再动手，不要凭印象猜。能用数字说话就用数字（CPU%、内存 MB、显存 MB）。"
+    "有明确依据就直接调用 accelerate / focus_process / control_router 执行，"
+    "执行后如实说明做了什么、结果如何；一次只做一个动作，做完再看数据决定下一步。"
+    "没有依据、或动作不可逆时，调用 propose_action 交用户确认。回答用中文，简洁，不超过 6 行。"
+)
+
+# 自主模式下追加的硬约束：小模型很容易把"可以做的事"说成"是否要做？"，
+# 所以这里显式禁止反问，并列出允许直接执行的动作清单。
+AUTONOMY_SYSTEM = (
+    "\n【当前为自主模式，用户已授权】"
+    "清理内存、切电源方案、聚焦/取消聚焦进程、启停本地模型服务，这四类都是可逆动作："
+    "只要数据支持（例如内存占用偏高、前台是游戏而 CPU 被后台抢），评估完立刻调用工具执行，"
+    "不要先问“是否需要优化”“是否要执行”。"
+    "只有会中断用户工作或不可逆的动作，才调用 propose_action。"
+    "用户说“顺手做”“看着办”“帮我处理”时，视为已授权，直接做完再报告结果。"
 )
 
 
@@ -150,8 +224,9 @@ def validate_proposal(args: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def build_messages(history: list) -> list:
-    msgs = [{"role": "system", "content": AGENT_SYSTEM}]
+def build_messages(history: list, autonomy: bool = False) -> list:
+    system = AGENT_SYSTEM + (AUTONOMY_SYSTEM if autonomy else "")
+    msgs = [{"role": "system", "content": system}]
     for m in history[-20:]:
         if not isinstance(m, dict):
             continue
@@ -165,16 +240,19 @@ def build_messages(history: list) -> list:
     return msgs
 
 
-async def run(messages, call_model, execute, max_rounds: int = MAX_ROUNDS) -> dict:
+async def run(messages, call_model, execute, act=None, autonomy: bool = False,
+              max_rounds: int = MAX_ROUNDS) -> dict:
     """工具调用循环。
 
     call_model(payload) -> 上游 chat/completions 的 JSON
     execute(name, args) -> dict（只读工具的实现）
+    act(name, args) -> dict（动作工具的实现，仅自主模式下使用）
     """
     started = time.time()
     steps: list[dict] = []
     proposals: list[dict] = []
-    convo = build_messages(messages)
+    executed: list[dict] = []
+    convo = build_messages(messages, autonomy=autonomy)
     calls = 0
     reply = ""
     for _ in range(max_rounds):
@@ -192,7 +270,7 @@ async def run(messages, call_model, execute, max_rounds: int = MAX_ROUNDS) -> di
             reply = content.strip()
         if not tool_calls:
             return {"reply": reply or "（模型没有给出回答）",
-                    "steps": steps, "proposals": proposals,
+                    "steps": steps, "proposals": proposals, "executed": executed,
                     "rounds": len(steps), "elapsed_ms": int((time.time() - started) * 1000)}
         convo.append({"role": "assistant", "content": content, "tool_calls": tool_calls})
         for call in tool_calls:
@@ -211,6 +289,29 @@ async def run(messages, call_model, execute, max_rounds: int = MAX_ROUNDS) -> di
                 convo.append({"role": "tool", "tool_call_id": call.get("id", ""),
                               "content": "未知工具: %s" % fn})
                 steps.append({"tool": fn, "ok": False, "summary": "未知工具"})
+                continue
+            if fn in ACT_NAMES:
+                if not autonomy or act is None:
+                    # 非自主模式：动作降级为待确认建议，保持"人不点头不动手"
+                    proposals.append({"action": fn, "args": args,
+                                      "reason": args.get("reason", "")})
+                    convo.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                                  "content": "已登记为待确认动作，等用户点击后才会执行。"})
+                    steps.append({"tool": fn, "ok": True,
+                                  "summary": "建议执行：" + _act_label(fn, args)})
+                    continue
+                try:
+                    result = await act(fn, args)
+                    ok = not (isinstance(result, dict) and result.get("error"))
+                    summary = _summarize_act(fn, args, result)
+                except Exception as exc:
+                    result, ok, summary = {"error": str(exc)[:200]}, False, "动作执行失败"
+                convo.append({"role": "tool", "tool_call_id": call.get("id", ""),
+                              "content": _trim(result)})
+                steps.append({"tool": fn, "ok": ok, "summary": summary, "executed": ok})
+                if ok:
+                    executed.append({"action": fn, "args": args,
+                                     "summary": summary, "reason": args.get("reason", "")})
                 continue
             if fn == "propose_action":
                 ok, why = validate_proposal(args)
@@ -232,9 +333,40 @@ async def run(messages, call_model, execute, max_rounds: int = MAX_ROUNDS) -> di
                           "content": _trim(result)})
             steps.append({"tool": fn, "ok": ok, "summary": summary})
     return {"reply": reply or "（这轮没有得出结论，可以再问一次）",
-            "steps": steps, "proposals": proposals,
+            "steps": steps, "proposals": proposals, "executed": executed,
             "rounds": len(steps), "elapsed_ms": int((time.time() - started) * 1000),
             "truncated": True}
+
+
+def _act_label(fn: str, args: dict) -> str:
+    if fn == "accelerate":
+        act = str(args.get("action") or "")
+        if act == "trim_memory":
+            return "清理内存"
+        if act == "set_power_plan":
+            return "电源方案切到 %s" % args.get("plan", "?")
+        if act == "apply_scene":
+            return "套用场景 %s" % args.get("scene", "?")
+        if act == "boost_model":
+            return "模型加速方案"
+        return act
+    if fn == "focus_process":
+        if args.get("unfocus"):
+            return "解除聚焦"
+        return "聚焦 %s（%s）" % (args.get("process_name") or args.get("pid") or "?", args.get("level", "?"))
+    if fn == "control_router":
+        return "%s 模型服务" % ("启动" if args.get("action") == "start" else "停止")
+    return fn
+
+
+def _summarize_act(fn: str, args: dict, result) -> str:
+    label = _act_label(fn, args)
+    if isinstance(result, dict):
+        if result.get("error"):
+            return "%s 失败：%s" % (label, str(result.get("error"))[:60])
+        text = str(result.get("text") or "").strip()
+        return "%s ✓%s" % (label, ("：" + text[:60]) if text else "")
+    return label + " ✓"
 
 
 def _summarize(fn: str, args: dict, result) -> str:

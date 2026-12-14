@@ -38,11 +38,13 @@ try:  # 作为包导入（测试）与作为脚本直接运行（AI 客户端拉
     from . import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
                    SUPPORTED_PROTOCOLS, __version__, version_info)
     from . import direct as direct_bus
+    from . import train
 except ImportError:  # pragma: no cover - 脚本直跑时没有包上下文
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from powerfocus_mcp import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
                                 SUPPORTED_PROTOCOLS, __version__, version_info)
     from powerfocus_mcp import direct as direct_bus
+    from powerfocus_mcp import train
 
 # ---------------------------------------------------------------- 工具注册表
 
@@ -407,6 +409,58 @@ class Runtime:
                 items = [i for i in items
                          if q in str(i.get("name", "")).lower() or q == str(i.get("pid"))]
             return {"items": items, "count": len(items), "channel": "direct"}
+
+        if path == "/api/train/status":
+            pid = (query or {}).get("pid") or (payload or {}).get("pid")
+            try:
+                pid_v = int(pid) if pid else None
+            except (TypeError, ValueError):
+                pid_v = None
+            recs = train.status(pid_v)
+            return {"ok": True, "records": recs, "count": len(recs), "channel": "direct"}
+
+        if path == "/api/train/takeover":
+            body = dict(payload or {})
+            mode = str(body.get("mode") or "dry_run")
+            try:
+                pid = int(body.get("pid") or 0)
+            except (TypeError, ValueError):
+                pid = 0
+            if pid <= 0:
+                return {"ok": False, "code": "PARAM_MISMATCH",
+                        "message": "直连模式需要 pid（handle 只在应用内有效）"}
+            name = train.proc_name(d.processes(limit=400), pid)
+            if not name:
+                return {"ok": False, "code": "NO_MATCH",
+                        "message": "未找到目标进程 PID %d，请先用 pf_processes 确认" % pid}
+
+            def kc(action, **kw):
+                cmd = {"action": action}
+                cmd.update({k: v for k, v in kw.items() if k != "timeout"})
+                return d.call(cmd, timeout=float(kw.get("timeout") or 60.0))
+
+            if mode == "release":
+                r = train.release(kc, pid)
+                r["mode"] = "release"
+                r["channel"] = "direct"
+                return r
+
+            profile = str(body.get("profile") or "max")
+            if profile not in train.PROFILES:
+                return {"ok": False, "code": "PARAM_MISMATCH",
+                        "message": "档位必须是 %s 之一" % "/".join(train.PROFILES)}
+            level = train.authorized_level(d.kernel, name)
+            if mode == "dry_run":
+                return {"ok": True, "mode": "dry_run", "code": "OK", "pid": pid, "name": name,
+                        "profile": profile, "authorized": level,
+                        "plan": [{"step": k, "detail": v}
+                                 for k, v in train.plan(pid, name, profile, level)],
+                        "channel": "direct"}
+            if mode != "apply":
+                return {"ok": False, "code": "PARAM_MISMATCH",
+                        "message": "mode 必须是 dry_run / apply / release"}
+            rec = train.apply(kc, pid, name, profile, level)
+            return {"ok": True, "mode": "apply", "code": "OK", "data": rec, "channel": "direct"}
 
         if path == "/api/command":
             cmd = dict(payload or {})

@@ -87,3 +87,53 @@ def test_model_key_reads_file(tmp_path, monkeypatch):
 def test_model_key_missing_returns_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(pf, "MODEL_KEY_FILE", tmp_path / "nope")
     assert pf.model_key() == ""
+
+
+# ---------------------------------------------------------------- 训练接管
+
+def test_train_profiles_cover_three_levels():
+    assert set(pf.TRAIN_PROFILES) == {"max", "balanced", "eco"}
+    assert pf.TRAIN_PROFILES["max"]["priority"] == "High"
+    assert pf.TRAIN_PROFILES["eco"]["guard"] is False
+
+
+def test_train_state_path_uses_pid(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    p = pf.train.state_path(4321)
+    assert p.name == "train-4321.json"
+    assert "pf-train" in str(p)
+
+
+def test_train_parser_requires_pid():
+    p = pf.build_parser()
+    with pytest.raises(SystemExit):
+        p.parse_args(["train"])
+    args = p.parse_args(["train", "--pid", "99"])
+    assert args.pid == 99 and args.apply is False and args.release is False
+
+
+def test_train_dry_run_writes_nothing(monkeypatch, capsys, tmp_path):
+    """预演必须零副作用：不下发任何写动作，也不落状态文件。"""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+
+    class Fake:
+        def __init__(self):
+            self.writes = []
+
+        kernel = Path("v0.13")
+
+        def processes(self, limit=400):
+            return [{"pid": 4321, "name": "python", "mem_mb": 1.0}]
+
+        def call(self, cmd, timeout=30.0):
+            self.writes.append(cmd.get("action"))
+            return True, "OK"
+
+    fake = Fake()
+    monkeypatch.setattr(pf, "kernel", lambda: fake)
+    args = pf.build_parser().parse_args(["train", "--pid", "4321"])
+    pf.cmd_train(args)
+    out = capsys.readouterr().out
+    assert "预演" in out
+    assert fake.writes == []                      # 一条动作都没发
+    assert not (tmp_path / "PowerFocus" / "pf-train").exists()

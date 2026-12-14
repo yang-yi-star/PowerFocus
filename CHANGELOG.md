@@ -17,6 +17,16 @@
 
 ## [Unreleased]
 
+### 训练接管不再依赖界面
+
+- 新增 `mcp/powerfocus_mcp/train.py`：训练接管逻辑（预演 / 生效 / 还原）独立成层，
+  命令行 `pf train` 与 MCP `pf_train_takeover` 共用一份实现，避免两套逻辑漂移。
+- 直连通道补齐 `/api/train/takeover`、`/api/train/status`：桌面应用未运行时，
+  AI 客户端仍可接管训练进程（`focus godmode` + 优先级 + IO + 内存修剪 + 内存守卫 + 解除网络限速）。
+- 记录 `guard_preexisting`：内存守卫本就在运行时，释放不会误停别人的守卫。
+- 新增 `tools/pf.cmd` 并接入用户 PATH，任意终端可直接敲 `pf`；PATH 改动前已备份。
+- 新增 `tests/py/test_train.py`（14 项）与 `tools/mcp_train_smoke.py`（真实进程端到端）。
+
 ### 模型服务：端口同源、显存守门、认对进程
 
 - **修**：`lib/rollback.ps1` 的 `Get-LlamaServerProcess` 旧实现按「谁监听 8080」认 llama-server，

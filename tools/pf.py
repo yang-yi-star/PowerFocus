@@ -42,6 +42,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mcp" / "powerfocus_mcp"))
 import direct  # noqa: E402
+import train  # noqa: E402
 
 # Windows 控制台默认 GBK，中文进程名会变乱码；统一按 UTF-8 输出。
 for _s in (sys.stdout, sys.stderr):
@@ -270,6 +271,55 @@ def cmd_scene(args):
     act({"action": "apply_scene", "scene": args.name}, timeout=90)
 
 
+# ---------------------------------------------------------------- 训练接管
+# 实现集中在 mcp/powerfocus_mcp/train.py：命令行与 MCP 共用一份，
+# 避免「命令行能接管、AI 调不动」的两套逻辑漂移。
+
+TRAIN_PROFILES = train.PROFILES
+
+
+def kernel_caller(d, timeout: float = 60.0):
+    """把 DirectKernel.call(cmd, timeout) 适配成 train 模块要的 call(action, **kw)。"""
+    def call(action: str, **kw):
+        cmd = {"action": action}
+        cmd.update({k: v for k, v in kw.items() if k != "timeout"})
+        return d.call(cmd, timeout=float(kw.get("timeout") or timeout))
+    return call
+
+
+def cmd_train(args):
+    pid = int(args.pid)
+    d = kernel()
+    name = train.proc_name(d.processes(limit=400), pid)
+    if not name:
+        die("找不到 PID %d 的进程（可能已退出）。先用 pf procs 确认。" % pid)
+    call = kernel_caller(d)
+
+    if args.release:
+        print("释放 PID %d（%s）的训练接管…" % (pid, name))
+        r = train.release(call, pid, on_message=print)
+        if not r.get("ok"):
+            die(r.get("message") or "释放失败")
+        print("已还原：优先级 %s，IO %s%s" % (
+            r.get("priority"), r.get("io_priority"),
+            ("，" + r["guard_note"]) if r.get("guard_note") else ""))
+        return
+
+    lvl = train.authorized_level(d.kernel, name)
+    print("目标   PID %s  %s" % (pid, name))
+    print("档位   %s" % args.profile)
+    for k, v in train.plan(pid, name, args.profile, lvl):
+        print("  %-14s %s" % (k, v))
+
+    if not args.apply:
+        print("\n这是预演，什么都没改。确认后加 --apply 执行。")
+        return
+
+    print()
+    train.apply(call, pid, name, args.profile, lvl, on_message=print)
+    print("\n接管已生效。训练结束后执行：pf train --pid %d --release" % pid)
+
+
 def cmd_health(args):
     d = kernel()
     info = d.describe()
@@ -346,6 +396,13 @@ def build_parser():
     s = sub.add_parser("scene", help="应用场景")
     s.add_argument("name", help="inference / gaming / relax")
     s.set_defaults(func=cmd_scene)
+
+    s = sub.add_parser("train", help="训练接管：优先/IO/内存守卫（默认预演）")
+    s.add_argument("--pid", type=int, required=True, help="训练进程 PID")
+    s.add_argument("--profile", default="max", choices=list(TRAIN_PROFILES))
+    s.add_argument("--apply", action="store_true", help="真正执行（不加只预演）")
+    s.add_argument("--release", action="store_true", help="结束训练，还原原设置")
+    s.set_defaults(func=cmd_train)
 
     sub.add_parser("health", help="内核存活与通道").set_defaults(func=cmd_health)
     return p

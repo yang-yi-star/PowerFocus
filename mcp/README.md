@@ -96,6 +96,8 @@ commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.res
 | `pf_scenes` | 解析 `versions/<v>/scenes.json` |
 | `pf_processes` | `tasklist` 取样，按内存降序（无 CPU%，不给假数） |
 | `pf_run_command` | 直接把 `action` 下发内核（仍受白名单与 nonce 确认约束） |
+| `pf_train_status` | 读本机 `%LOCALAPPDATA%\PowerFocus\pf-train\` 记录（命令行与 MCP 共用） |
+| `pf_train_takeover` | 训练接管：`dry_run` 出计划 / `apply` 真生效 / `release` 按基线还原。直连模式用 `pid`，`handle` 只在应用内有效 |
 
 **直连模式下明确不可用**（会返回原因，不假装成功）：`pf_models`、`pf_router_status`、
 `pf_security_*`、`pf_audit_log`、`pf_bootstrap_check`、`pf_parse_command`、`pf_chat`、

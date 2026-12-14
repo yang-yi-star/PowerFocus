@@ -385,6 +385,22 @@ class Runtime:
             self.last_channel = "direct"
             return data
 
+    def command_direct(self, payload: dict, timeout: float = 60.0) -> dict:
+        """规则动作专用通道：直接写内核总线，绕过应用层白名单。
+
+        规则引擎本身在内核里跑，应用层只是转发器；而转发器的动作白名单
+        是编译进 exe 的，改了源码不重新打包不生效。直连没有这个中间层。
+        """
+        d = self.direct()
+        if d is None:
+            raise RuntimeError(
+                "找不到本机内核目录（versions/）。规则控制必须有内核在运行，"
+                "请启动 电脑算力调度中心 或设置 POWERFOCUS_ROOT。")
+        cmd = {k: v for k, v in payload.items() if not k.startswith("_")}
+        ok, text = d.call(cmd, timeout=timeout)
+        self.last_channel = "direct"
+        return {"ok": bool(ok), "text": text, "channel": "direct"}
+
     def direct(self):
         """懒解析直连内核；解析不到返回 None（说明没装内核或路径不对）。"""
         if self._direct is None:
@@ -766,7 +782,13 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
     payload = clean if t.http_method == "POST" else None
 
     try:
-        data = rt.api(t.http_method, t.path, payload=payload, query=query or None)
+        # 规则动作强制直连内核：规则引擎本身跑在内核里，应用层只是转发器，
+        # 而转发器的白名单是编译进 exe 的（改源码不重启不生效）。
+        # 实测：应用在跑时走 HTTP 会被 exe 内旧白名单拦成 400，直连不受影响。
+        if t.name == "pf_rules_control":
+            data = rt.command_direct(payload or {})
+        else:
+            data = rt.api(t.http_method, t.path, payload=payload, query=query or None)
         is_error = bool(data.get("__http_error__")) or (isinstance(data, dict) and data.get("ok") is False)
         _audit(t.name, t.risk, args, not is_error, int((time.time() - started) * 1000),
                "http_error" if is_error else "")

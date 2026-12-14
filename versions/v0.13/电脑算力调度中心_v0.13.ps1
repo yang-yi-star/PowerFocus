@@ -2048,6 +2048,10 @@ function Invoke-CommandObject {
             }
             try {
                 if ($rate -le 0) {
+                    # 撤销一个本来就不存在的策略是「已经没有限速」，不是失败。
+                    # 旧实现直接 Remove，找不到对象就抛错，调用方会误以为操作失败。
+                    $exist = Get-NetQosPolicy -Name "PowerFocus_$pn" -ErrorAction SilentlyContinue
+                    if (-not $exist) { return "OK: $pn 本来就没有网络限速策略（无需撤销）" }
                     Remove-NetQosPolicy -Name "PowerFocus_$pn" -Confirm:$false -ErrorAction Stop
                     return "OK: 已撤销 $pn 的网络限速策略"
                 }

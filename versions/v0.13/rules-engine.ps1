@@ -329,6 +329,9 @@ function Restore-RuleAction {
 
 # ---------- 单次评估（每 2 秒由 Timer 调用） ----------
 function Invoke-RulesEngineOnce {
+    # 双保险：tick 里已有 if ($script:RulesRunning) 门禁，但这里再兜一次，
+    # 避免将来有人改 tick 或别处直接调用时，停机状态仍去改进程优先级。
+    if (-not $script:RulesRunning) { return }
     $rules = Read-RuleFile
     if (-not $rules) { return }
     $fgPid = Get-ForegroundPid
@@ -418,6 +421,13 @@ function Invoke-RulesEngineOnce {
     }
 
     # 状态落盘（心跳上报）
+    Update-RulesState -ForegroundPid $fgPid
+}
+
+# 抽成独立函数：停引擎时 tick 已不再调用评估，需要单独落一次盘，
+# 否则外部（pf rules / pf_rules_list / MCP）会长期读到 running=true 的假状态。
+function Update-RulesState {
+    param([int]$ForegroundPid = 0)
     $activeList = @()
     foreach ($key in $script:RuleActive.Keys) {
         $rec = $script:RuleActive[$key]
@@ -430,7 +440,7 @@ function Invoke-RulesEngineOnce {
     $state = [pscustomobject]@{
         time = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         running = $script:RulesRunning
-        foreground_pid = $fgPid
+        foreground_pid = $ForegroundPid
         rules_active = $activeList
         fire_counts = $fire
     }
@@ -459,5 +469,8 @@ function Stop-RulesEngine {
     }
     $script:RuleConditionAt.Clear()
     $script:RuleReleaseAt.Clear()
+    # 必须立刻落盘：tick 已停止调用评估，不会再写 state，
+    # 否则外部（pf rules / pf_rules_list / MCP）会长期读到 running=true 的假状态。
+    try { Update-RulesState } catch { Write-RuleLog "WARN" "停止后写状态失败: $_" }
     Write-RuleLog "INFO" "规则引擎已停止，全部规则状态已还原"
 }

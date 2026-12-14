@@ -31,6 +31,8 @@ function Assert {
 
 # ---------- 载入真引擎 ----------
 . $engine
+# 引擎现在自带「未运行就不评估」门禁，测试要模拟线上运行态，必须先开门
+$script:RulesRunning = $true
 
 # 测试不得污染生产日志（Write-RuleLog 在无内核时会写 v3.log）
 function Write-RuleLog { param([string]$Level, [string]$Msg) }

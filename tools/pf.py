@@ -187,7 +187,8 @@ def cmd_load(args):
         cmd["model"] = args.model
     ok, text = act(cmd, timeout=180)
     if not ok:
-        return
+        print("\n模型没起来。用 `pf models` 看可用模型名，再 `pf load <名字>`。")
+        sys.exit(2)
     print("\n已就绪：http://127.0.0.1:%d/v1   （鉴权用 %s）" % (port, MODEL_KEY_FILE))
     try:
         data = http_json(port, "/v1/models", timeout=10)

@@ -68,6 +68,21 @@ def test_parse_receipt_empty_is_success():
     assert direct_bus.parse_receipt("") == (True, "")
 
 
+def test_parse_receipt_powershell_exception_is_failure():
+    # 内核执行内部 throw 时，回执是 PS 异常原文，不是 ERROR: 前缀。
+    raw = ('Exception: E:\\PowerFocus\\tools\\model-router.ps1:234\nLine |\n'
+           ' 234 |          throw "preset 中不存在模型 \'x\'。"\n'
+           '     |          ~~~~~~~~~~~~~~~\n')
+    ok, text = direct_bus.parse_receipt(raw)
+    assert ok is False and "preset" in text
+
+
+def test_parse_receipt_exception_after_timestamp_is_failure():
+    raw = "2026-12-14 21:39:35\nException: E:\\a.ps1:1\nLine |\n   1 | throw \"x\"\n"
+    ok, _ = direct_bus.parse_receipt(raw)
+    assert ok is False
+
+
 # ---------------------------------------------------------------- 通道选择
 
 def test_falls_back_to_direct_when_http_port_refused(monkeypatch):

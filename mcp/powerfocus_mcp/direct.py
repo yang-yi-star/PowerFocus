@@ -33,6 +33,12 @@ from pathlib import Path
 POLL_INTERVAL = 0.15
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$")
 ERROR_RE = re.compile(r"^\s*ERROR\s*[:：]", re.IGNORECASE)
+# 内核动作内部未被捕获的 PowerShell 异常会原样写进回执，形如：
+#   Exception: E:\...\model-router.ps1:234\nLine |\n 234 | throw "..."
+# 这类回执以前被当成成功（parse_receipt 只认 ERROR: 前缀），导致"命令行说已就绪、
+# 实际模型没起"。这里按两种形态识别为失败。
+EXCEPTION_RE = re.compile(r"^\s*(Exception|Terminating error)\s*[:：]", re.IGNORECASE)
+PS_THROW_RE = re.compile(r"^\s*\d+\s*\|\s*throw\b", re.MULTILINE)
 
 
 def _ver_key(name: str):
@@ -100,6 +106,8 @@ def parse_receipt(text: str) -> tuple[bool, str]:
     if not body:
         return True, ""
     if ERROR_RE.match(body):
+        return False, body
+    if EXCEPTION_RE.match(body) or PS_THROW_RE.search(body):
         return False, body
     return True, body
 

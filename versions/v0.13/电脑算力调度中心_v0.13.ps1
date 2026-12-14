@@ -2129,12 +2129,15 @@ function Invoke-CommandObject {
         'start_router' {
             $p = @{ Action = 'start' }
             if ($Cmd.model) { $p['Model'] = [string]$Cmd.model }
-            if ($Cmd.port) { $p['Port'] = [int]$Cmd.port }
+            # 端口必须显式下发：router 脚本的默认值与本进程不一定同源，
+            # 不传会让它退回脚本默认端口，和本机其他服务撞车。
+            if ($Cmd.port) { $p['Port'] = [int]$Cmd.port } else { $p['Port'] = $script:LlamaPort }
             $p['TimeoutSec'] = if ($Cmd.timeout_sec) { [int]$Cmd.timeout_sec } else { 60 }
             return (Invoke-RouterScript -Params $p).text
         }
         'stop_router' {
-            return (Invoke-RouterScript -Params @{ Action = 'stop' }).text
+            $p = @{ Action = 'stop'; Port = $script:LlamaPort }
+            return (Invoke-RouterScript -Params $p).text
         }
         'router_status' {
             $p = @{ Action = 'status' }

@@ -17,7 +17,9 @@ param(
     [ValidateSet('start', 'stop', 'status', 'logs', 'boost', 'restore')]
     [string]$Action = 'status',
     [string]$Model = '',
-    [int]$Port = 8080,
+    # 端口默认跟随 POWERFOCUS_LLAMA_PORT，与内核 $script:LlamaPort 同源。
+    # 写死 8080 会与常见的本机服务（如 DeepSeek Harness）正面冲突。
+    [int]$Port = $(if ($env:POWERFOCUS_LLAMA_PORT) { [int]$env:POWERFOCUS_LLAMA_PORT } else { 8080 }),
     [int]$TimeoutSec = 60,
     [int]$Tail = 40,
     [switch]$Json,
@@ -31,7 +33,15 @@ param(
     [int]$Threads = 0,
     [int]$ThreadsBatch = 0,
     [string]$Alias = '',
-    [string]$CommandLine = ''
+    [string]$CommandLine = '',
+    # --- 显存保护（对标 llama.cpp 2026 的 router 能力）---
+    # 8GB 卡上多模型/大上下文很容易「看起来加载成功、实际溢出到内存」，
+    # 表现为 tps 骤降而 nvidia-smi 仍显示 GPU 忙。memory-margin 让 router
+    # 按显存预算驱逐 LRU，而不是只数模型个数。0 = 关闭（沿用旧行为）。
+    [int]$MemoryMarginMb = 768,
+    # 空闲多久自动卸载模型（秒）。-1 = 关闭。默认 600 秒，
+    # 与 Ollama 的 idle 行为对齐：不打游戏时占着显存是纯浪费。
+    [int]$SleepIdleSec = 600
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -334,6 +344,10 @@ function Start-Router {
         '--cors-origins', 'localhost',
         '--log-file', $RouterLog
     )
+    # 显存保护：按设备显存预算驱逐，防 8GB 卡静默溢出到系统内存
+    if ($MemoryMarginMb -gt 0) { $srvArgs += @('--models-memory-margin', "$MemoryMarginMb") }
+    # 空闲自动卸载：不跑的时候不白占显存
+    if ($SleepIdleSec -gt 0) { $srvArgs += @('--sleep-idle-seconds', "$SleepIdleSec") }
 
     $argLine = (($srvArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ')
     $childPid = Invoke-WmiStart -CmdLine ('"' + $Exe + '" ' + $argLine)

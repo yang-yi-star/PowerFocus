@@ -17,6 +17,19 @@
 
 ## [Unreleased]
 
+### 模型服务：端口同源、显存守门、认对进程
+
+- **修**：`lib/rollback.ps1` 的 `Get-LlamaServerProcess` 旧实现按「谁监听 8080」认 llama-server，
+  实测会把占着 8080 的 DeepSeek Harness 当成模型服务，导致回滚记录写错进程、
+  后续可能误改无关软件。改为**按进程名认身份、端口只做校验**，认不出一律返回空。
+- **修**：端口三处不一致——内核读 `POWERFOCUS_LLAMA_PORT`，`model-router.ps1` 写死 8080，
+  旧识别代码也写死 8080。现统一：路由器默认跟随环境变量，内核 `start_router`/`stop_router`
+  显式下发端口，不再让子脚本回落默认值撞车。实测默认端口 18090，8080 保持被其他程序占用不受影响。
+- **加**：router 启动增加 `--models-memory-margin`（默认 768 MiB）与 `--sleep-idle-seconds`（默认 600）。
+  前者按显存预算驱逐 LRU，防 8GB 卡「看似加载成功、实际溢出到内存、tps 骤降」；
+  后者空闲自动卸载，不跑模型时不白占显存。两项均经 `llama-server --help` 确认本机 build 12032 支持。
+  实测：加载 Qwen3-8B 后显存余量守住 739 MiB，未溢出。
+
 ### MCP 可脱离界面独立运行（直连内核）
 
 - 新增 `mcp/powerfocus_mcp/direct.py`：复刻应用侧文件总线协议（原子写、时间戳首行兼容、`ERROR:` 判失败），

@@ -25,7 +25,7 @@ def test_parser_defaults_to_status():
     p = pf.build_parser()
     args = p.parse_args([])
     assert args.cmd is None
-    assert args.port == pf.DEFAULT_PORT == 8081
+    assert args.port == pf.DEFAULT_PORT
     assert args.json is False
 
 

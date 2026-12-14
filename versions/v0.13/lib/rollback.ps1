@@ -24,19 +24,44 @@ function Write-RollbackLog {
 }
 
 function Get-LlamaServerProcess {
-    param([int]$ProcessId = 0)
-    if ($ProcessId -gt 0) { return Get-Process -Id $ProcessId -ErrorAction SilentlyContinue }
-    try {
-        $conn = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($conn) { return Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue }
-    } catch {}
-    return Get-Process -Name "llama-server" -ErrorAction SilentlyContinue | Select-Object -First 1
+    <#
+    识别 llama-server 进程。身份优先，端口次之：
+    - 端口只能说明「谁占了 8080」，不能说明「谁是模型服务」。本机 8080 常被
+      其他软件占用（例如 DeepSeek Harness），旧实现把对方当成 llama-server，
+      导致回滚记录写错进程、将来可能误改无关软件的优先级。
+    - 因此先按进程名 llama-server 认；端口只用于确认同名进程确实在监听。
+      认不出的进程一律返回 $null，交给调用方明确报错。
+    #>
+    param([int]$ProcessId = 0, [int]$Port = 0)
+
+    if ($ProcessId -gt 0) {
+        $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($p -and $p.ProcessName -like 'llama-server*') { return $p }
+        return $null
+    }
+
+    $byName = @(Get-Process -Name "llama-server" -ErrorAction SilentlyContinue)
+    if ($byName.Count -eq 0) { return $null }
+    if ($byName.Count -eq 1) { return $byName[0] }
+
+    # 多个实例时，用端口挑出真正在监听的那个；都对不上就取第一个
+    if ($Port -gt 0) {
+        try {
+            $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($conn) {
+                $hit = $byName | Where-Object { $_.Id -eq $conn.OwningProcess } | Select-Object -First 1
+                if ($hit) { return $hit }
+            }
+        } catch {}
+    }
+    return $byName[0]
 }
 
 function Save-ModelRollback {
     param([int]$ProcessId = 0, [string]$Reason = "manual")
 
-    $p = Get-LlamaServerProcess -ProcessId $ProcessId
+    $p = Get-LlamaServerProcess -ProcessId $ProcessId -Port $(if ($script:LlamaPort) { $script:LlamaPort } else { 0 })
     if (-not $p) {
         Write-RollbackLog "SAVE_FAILED" "reason=$Reason 未找到 llama-server 进程"
         return $null

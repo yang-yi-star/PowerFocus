@@ -50,7 +50,7 @@ for _s in (sys.stdout, sys.stderr):
     except (AttributeError, ValueError):
         pass
 
-DEFAULT_PORT = 8081
+DEFAULT_PORT = int(os.environ.get("POWERFOCUS_LLAMA_PORT") or 8081)
 MODEL_KEY_FILE = ROOT / ".model_key"
 
 # 只放行这些 action：写错的名字不会被下发内核
@@ -216,10 +216,18 @@ def cmd_chat(args):
         die("连不上 %d 端口的模型服务（%s）。先执行：pf load %s" % (port, e, args.model))
     msg = r["choices"][0]["message"]
     body = (msg.get("content") or "").strip()
-    think = (msg.get("reasoning_content") or "").strip()
+    think = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
     if think and args.show_think:
         print("[思考]\n%s\n" % think)
-    print(body if body else "（模型只输出思考内容，没有正文；提高 --max-tokens 再试）")
+    if body:
+        print(body)
+    elif think:
+        # Qwen3 这类推理模型会把 token 先花在思考上，正文可能被挤空。
+        # 与其只报“没有正文”，不如把思考末尾给出来，并说清原因。
+        print("[正文被思考挤空，以下为思考末尾；加大 --max-tokens 可改善]")
+        print(think[-800:])
+    else:
+        print("（模型没有返回内容）")
     u = r.get("usage") or {}
     print("\n[token] prompt=%s completion=%s" % (u.get("prompt_tokens"), u.get("completion_tokens")))
 
@@ -312,7 +320,7 @@ def build_parser():
     s = sub.add_parser("chat", help="向本地模型发一句话")
     s.add_argument("text")
     s.add_argument("--model", default="Qwen3-8B")
-    s.add_argument("--max-tokens", type=int, default=256)
+    s.add_argument("--max-tokens", type=int, default=1024)
     s.add_argument("--temperature", type=float, default=0.7)
     s.add_argument("--timeout", type=float, default=300)
     s.add_argument("--show-think", action="store_true", help="显示思考过程")

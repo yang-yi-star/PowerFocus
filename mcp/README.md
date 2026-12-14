@@ -1,13 +1,14 @@
-# PowerFocus MCP Server 0.13.0
+# PowerFocus MCP Server 0.14.0
 
 让任何支持 MCP 的 AI 客户端（Claude、Cursor、VS Code、ChatGPT、各类 Agent）把
 PowerFocus 识别成 MCP Server 并加载使用。
 
-- **产品版本**：`0.13.0`，与主应用 Release `v0.13.0` 一致（规则见 `docs/VERSION_POLICY.md`）
+- **产品版本**：`0.14.0`，与主应用 Release `v0.14.0` 一致（规则见 `docs/VERSION_POLICY.md`）
 - **协议版本**：默认 `2026-07-28`（无状态核心），兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`
 - **传输**：`stdio`，逐行 JSON-RPC 2.0
 - **依赖**：**零第三方依赖**，仅 Python 3.10+ 标准库
-- **前置**：本机桌面应用已启动（`127.0.0.1` 上的 FastAPI 服务在线）
+- **前置**：桌面应用在线（走 HTTP，状态最全）；**应用没开也能用**——MCP 会直连内核
+  文件总线，见第 5 节
 
 ## 1. 加载方式
 
@@ -39,7 +40,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python mcp/powerfocus_mc
 
 | 维度 | 旧 `mcp-server.py` | 本发行物 `mcp/` |
 |---|---|---|
-| 后端通道 | 直写 `commands/in` 命令总线，绕过全部 HTTP 鉴权 | 通过 `127.0.0.1` 的 HTTP API，复用 `X-PF-Token`、动作白名单与限流 |
+| 后端通道 | 直写 `commands/in` 命令总线，绕过全部 HTTP 鉴权 | 优先 HTTP（复用 `X-PF-Token`、白名单、限流）；应用不在时降级直连总线，**仍保留白名单与 nonce 确认**（见第 5 节） |
 | 默认能力 | 全部 16 个工具（含写操作）+ 229 项 REA 逆向工具 | **默认只读 12 个工具**；REA 完全不提供 |
 | 写操作 | 无二次确认、无审计 | 默认不暴露；需显式开关 + 一次性确认 nonce |
 | 审计 | 无 | 每次调用写 `%LOCALAPPDATA%\PowerFocus\mcp\audit.jsonl`（只记参数键名，不记值/令牌） |
@@ -75,7 +76,44 @@ nonce 用后即失效、不可复用、不可跨工具/跨参数使用。
 这对应 MCP 2026-07-28「显式句柄传递状态」的做法，也避免了用静态常量当确认令牌
 （旧 `dependency_bootstrap.py` 的硬编码 consent token 已被红队列为缺陷）。
 
-## 5. 协议实现说明
+## 5. 无桌面应用也能用：直连内核
+
+MCP 不把桌面应用当必需品。应用在线时走 HTTP（状态最全）；应用没开时自动换成
+**直连内核文件总线**——和界面用的是同一套协议：
+
+```
+commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.result.txt
+```
+
+调用方无感，只在 `pf_health` 的 `channel` 字段里看到当前走的是 `http` 还是 `direct`。
+
+**直连模式下可用的能力**：
+
+| 工具 | 直连行为 |
+|---|---|
+| `pf_health` | 合成健康态（`channel: direct`、内核版本、存活判定） |
+| `pf_snapshot` | 执行 `status` 命令，读 `commands/out/status.json` |
+| `pf_scenes` | 解析 `versions/<v>/scenes.json` |
+| `pf_processes` | `tasklist` 取样，按内存降序（无 CPU%，不给假数） |
+| `pf_run_command` | 直接把 `action` 下发内核（仍受白名单与 nonce 确认约束） |
+
+**直连模式下明确不可用**（会返回原因，不假装成功）：`pf_models`、`pf_router_status`、
+`pf_security_*`、`pf_audit_log`、`pf_bootstrap_check`、`pf_parse_command`、`pf_chat`、
+`pf_boost_model`、`pf_train_*` —— 这些依赖应用的后台采样、模型路由与扫描引擎。
+要用它们，启动桌面程序即可，MCP 会自动切回 HTTP。
+
+**安全边界**：直连必须读内核的 `.auth_token`。令牌只在 MCP 进程内用于本地文件校验，
+**不进入模型上下文、不写日志**；写工具仍要 `POWERFOCUS_MCP_ALLOW_WRITE=1` + 逐次 nonce。
+
+```bash
+# 不带应用，直接验证直连通道
+POWERFOCUS_ROOT=E:/PowerFocus python mcp/powerfocus_mcp/server.py
+# 另一个窗口：
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pf_snapshot","arguments":{}}}' \
+  | POWERFOCUS_ROOT=E:/PowerFocus python mcp/powerfocus_mcp/server.py
+```
+
+## 6. 协议实现说明
 
 | 方法 | 行为 |
 |---|---|
@@ -90,7 +128,7 @@ nonce 用后即失效、不可复用、不可跨工具/跨参数使用。
 `input_required` / `inputResponses`，但没有实现 server-initiated 的
 elicitation / sampling 等完整 MRTR 能力。列表缓存提示按 SEP-2549 落地。
 
-## 6. 安全边界（请务必阅读）
+## 7. 安全边界（请务必阅读）
 
 - stdio 没有协议级客户端认证，**能力边界 = 能配置/启动这个 server 的人或进程**。
   不要把它放进不可信的 MCP 配置，不要对公网暴露。
@@ -100,17 +138,19 @@ elicitation / sampling 等完整 MRTR 能力。列表缓存提示按 SEP-2549 �
 - 审计日志不记录参数值、令牌或用户输入内容——日志本身不该成为泄露面。
 - 所有工具只作用于本机已授权进程；不操作外部系统。
 
-## 7. 排错
+## 8. 排错
 
 | 现象 | 原因与处理 |
 |---|---|
-| `未发现运行中的 PowerFocus 服务` | 桌面应用没开，或端口不在 18080~18119；用 `POWERFOCUS_MCP_PORT` 指定 |
+| `未发现运行中的 PowerFocus 服务` | 桌面应用没开；此时会自动转直连内核。若直连也失败，用 `POWERFOCUS_ROOT` 指定安装目录 |
+| `「/api/xxx」只有桌面应用在运行时才可用` | 该能力依赖应用后台采样/扫描/路由；启动桌面程序后自动恢复 |
+| `内核 N 秒内没有回执` | 内核进程没跑；启动桌面应用（或手工跑 `versions/<v>/电脑算力调度中心_<v>.ps1`） |
 | `未找到本机令牌` | 设置 `POWERFOCUS_ROOT` 指向应用根目录，或直接给 `POWERFOCUS_MCP_TOKEN` |
 | `该能力未启用` | 只读是默认策略；按第 3 节设置开关 |
 | `写操作需要逐次确认` | 按第 4 节取 nonce 后重试 |
 | `后端请求失败 4xx` | 令牌与应用当前 token 不一致；重启应用或重新读取 token |
 
-## 8. 发行物内容
+## 9. 发行物内容
 
 ```
 mcp/
@@ -119,7 +159,8 @@ mcp/
 ├── README.md                    # 本文件
 └── powerfocus_mcp/
     ├── __init__.py              # 版本常量
+    ├── direct.py                # 直连内核（文件总线客户端，无 GUI 依赖）
     └── server.py                # MCP Server 主体
 ```
 
-发版时整个 `mcp/` 打成 `PowerFocus-MCP-v0.13.0.zip`，作为该 tag Release 的独立附件。
+发版时整个 `mcp/` 打成 `PowerFocus-MCP-v0.14.0.zip`，作为该 tag Release 的独立附件。

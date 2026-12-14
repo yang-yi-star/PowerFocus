@@ -37,10 +37,12 @@ from typing import Any, Callable
 try:  # 作为包导入（测试）与作为脚本直接运行（AI 客户端拉起）都要能工作
     from . import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
                    SUPPORTED_PROTOCOLS, __version__, version_info)
+    from . import direct as direct_bus
 except ImportError:  # pragma: no cover - 脚本直跑时没有包上下文
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from powerfocus_mcp import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
                                 SUPPORTED_PROTOCOLS, __version__, version_info)
+    from powerfocus_mcp import direct as direct_bus
 
 # ---------------------------------------------------------------- 工具注册表
 
@@ -237,6 +239,8 @@ class Runtime:
         # dry_run 预览只留内存、绝不落盘，保证零状态变更
         self._preview_cache: dict[int, tuple[str, float]] = {}
         self.call_api: Callable[..., dict] | None = None  # 测试注入点
+        self._direct: Any = None   # 懒解析：DirectKernel | False（不可用）
+        self.last_channel: str = "unknown"  # http | direct，供审计与 health 展示
 
     # -- 一次性确认：绑定工具与参数摘要，用后即失效 --
     @staticmethod
@@ -347,6 +351,76 @@ class Runtime:
             query: dict | None = None, timeout: float = 15.0) -> dict:
         if self.call_api is not None:
             return self.call_api(method, path, payload, query, timeout)
+        try:
+            data = self._api_http(method, path, payload, query, timeout)
+            self.last_channel = "http"
+            return data
+        except (RuntimeError, OSError) as e:
+            # 应用没跑不是死路：核心调度能力可以直连内核文件总线。
+            # OSError 覆盖“端口探测到了但进程刚好退出”的连接拒绝；
+            # RuntimeError 只接管“找不到服务”，其它错误照旧上抛。
+            if isinstance(e, RuntimeError) and "未发现运行中的" not in str(e):
+                raise
+            data = self._api_direct(method, path, payload, query, timeout)
+            self.last_channel = "direct"
+            return data
+
+    def direct(self):
+        """懒解析直连内核；解析不到返回 None（说明没装内核或路径不对）。"""
+        if self._direct is None:
+            try:
+                self._direct = direct_bus.DirectKernel.discover(self.policy.root)
+            except Exception:
+                self._direct = False
+        return self._direct or None
+
+    def _api_direct(self, method: str, path: str, payload: dict | None,
+                    query: dict | None, timeout: float) -> dict:
+        """无 GUI 通道：把 REST 语义映射成内核总线命令。
+
+        只有能一对一映射到内核 action 的能力才放行；应用侧的后台采样、
+        安全扫描、模型路由等功能在直连模式下明确回报不可用，而不是假装成功。
+        """
+        d = self.direct()
+        if d is None:
+            raise RuntimeError(
+                "既没有运行中的 PowerFocus 服务，也没找到本机内核目录（versions/）。"
+                "请设置 POWERFOCUS_ROOT 指向 PowerFocus 安装目录。")
+
+        if path == "/api/health":
+            alive = d.alive()
+            return {"app": "ok", "name": "PowerFocus", "channel": "direct",
+                    "version": APP_VERSION, "kernel_version": d.kernel.name,
+                    "kernel_alive": alive, "ready": alive, "frozen": False,
+                    "port": None, "note": "直连内核模式（桌面应用未运行）"}
+
+        if path == "/api/snapshot":
+            return d.status(timeout=timeout)
+
+        if path == "/api/scenes":
+            return {"scenes": d.scenes()}
+
+        if path == "/api/processes":
+            items = d.processes()
+            q = str((query or {}).get("q") or "").strip().lower()
+            if q:
+                items = [i for i in items
+                         if q in str(i.get("name", "")).lower() or q == str(i.get("pid"))]
+            return {"items": items, "count": len(items), "channel": "direct"}
+
+        if path == "/api/command":
+            cmd = dict(payload or {})
+            tmo = float(cmd.pop("_timeout", 0) or timeout)
+            ok, text = d.call(cmd, timeout=tmo)
+            return {"ok": ok, "text": text, "channel": "direct"}
+
+        raise RuntimeError(
+            "「%s」只有桌面应用在运行时才可用（依赖后台采样/扫描/路由状态）。"
+            "直连内核可用的能力：health、snapshot、scenes、command。"
+            "要放开全部能力，请先启动 PowerFocus 桌面程序。" % path)
+
+    def _api_http(self, method: str, path: str, payload: dict | None = None,
+                  query: dict | None = None, timeout: float = 15.0) -> dict:
         if query:
             from urllib.parse import urlencode
             path = path + "?" + urlencode({k: v for k, v in query.items() if v not in (None, "")})

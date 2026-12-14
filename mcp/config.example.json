@@ -1,5 +1,5 @@
 {
-  "_comment": "PowerFocus MCP 0.13.0 客户端配置样例。把 <...> 换成本机实际路径后，复制到你的 AI 客户端 MCP 配置文件里。只读是默认策略，无需任何开关。",
+  "_comment": "PowerFocus MCP 0.14.0 客户端配置样例。把 <...> 换成本机实际路径后，复制到你的 AI 客户端 MCP 配置文件里。只读是默认策略，无需任何开关。桌面应用不在跑时，MCP 会自动直连内核文件总线（health/snapshot/scenes/processes/command 仍可用）。",
   "mcpServers": {
     "powerfocus": {
       "command": "python",
@@ -30,9 +30,9 @@
     }
   },
   "_environment_variables": {
-    "POWERFOCUS_ROOT": "应用根目录，用于定位 versions/*/.auth_token；不填则自动从本文件位置与 %LOCALAPPDATA%\\PowerFocus 查找",
+    "POWERFOCUS_ROOT": "PowerFocus 根目录（含 versions/），直连内核与令牌定位都靠它；不填则自动从本文件位置与 %LOCALAPPDATA%\\PowerFocus 查找",
     "POWERFOCUS_MCP_TOKEN": "直接指定本机 X-PF-Token（可选，优先级最高）",
-    "POWERFOCUS_MCP_PORT": "指定服务端口（可选，默认自动探测 18080~18119）",
+    "POWERFOCUS_MCP_PORT": "指定服务端口（可选，默认自动探测 18080~18119；探测不到就直连内核）",
     "POWERFOCUS_MCP_ALLOW_WRITE": "设为 1 才暴露写工具",
     "POWERFOCUS_MCP_ALLOW_INSTALL": "设为 1 才暴露安装类高危工具"
   }

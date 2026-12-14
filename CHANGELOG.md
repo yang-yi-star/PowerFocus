@@ -17,6 +17,16 @@
 
 ## [Unreleased]
 
+### MCP 可脱离界面独立运行（直连内核）
+
+- 新增 `mcp/powerfocus_mcp/direct.py`：复刻应用侧文件总线协议（原子写、时间戳首行兼容、`ERROR:` 判失败），
+  直接驱动内核，不经过 HTTP、不依赖桌面窗口。
+- `Runtime.api()` 在探测不到 18080~18119 时自动降级直连；`pf_health` 用 `channel` 字段如实标注当前通道。
+- 直连可用：`pf_health`、`pf_snapshot`、`pf_scenes`、`pf_processes`（tasklist 取样，无 CPU% 不造数）、
+  `pf_run_command`（仍受动作白名单与 nonce 逐次确认约束）。
+- 直连不可用的能力（模型、路由、安全扫描、审计、组件安装、训练接管）返回明确原因，不假装成功。
+- 新增 `tests/py/test_mcp_direct.py`（14 项）与 `tools/mcp_smoke.py`（stdio 端到端冒烟）。
+
 ### 后续功能版本
 
 - 基于 llama.cpp 原生 `fit-params` / `bench` 的多场景自动调参与可回滚模型档案；本轮明确只统一现有应用与依赖，不把尚未实装的功能写成已完成。

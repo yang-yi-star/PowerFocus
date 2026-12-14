@@ -62,6 +62,8 @@ WRITABLE = {
     "list_requests", "mem_guard", "router_status", "list_model_profiles",
     "model_identity", "start_router", "stop_router", "boost_model",
     "suspend_process", "resume_process",
+    # 规则引擎（阶段四）：启停、清单、重载
+    "start_rules", "stop_rules", "list_rules", "apply_rules",
 }
 
 
@@ -268,6 +270,61 @@ def cmd_scenes(args):
     act({"action": "list_scenes"}, timeout=20)
 
 
+def cmd_rules(args):
+    """规则引擎：show 看总览，start/stop/reload 直接下发给内核。"""
+    d = kernel()
+    op = getattr(args, "op", "show")
+    if op == "start":
+        act({"action": "start_rules"}, timeout=40)
+        return
+    if op == "stop":
+        act({"action": "stop_rules"}, timeout=40)
+        return
+    if op == "reload":
+        act({"action": "apply_rules"}, timeout=30)
+        return
+
+    # show：规则定义 + 引擎运行状态 + 触发计数 + 当前生效项
+    rule_file = d.kernel / "rules.json"
+    state_file = d.kernel / "rules_state.json"
+    try:
+        cfg = json.loads(rule_file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        die("读不到规则文件 %s（%s）" % (rule_file, e))
+    try:
+        st = json.loads(state_file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        st = {}
+
+    running = st.get("running")
+    print("引擎   %s   规则文件 %s" % (
+        "运行中" if running else ("已停止" if running is False else "状态未知"),
+        rule_file.name))
+    if st.get("time"):
+        print("心跳   %s   前台 PID %s" % (st.get("time"), st.get("foreground_pid") or "-"))
+
+    fires = st.get("fire_counts") or {}
+    active = {}
+    for a in (st.get("rules_active") or []):
+        active.setdefault(a.get("rule"), []).append(a)
+
+    print("")
+    for r in (cfg.get("rules") or []):
+        name = r.get("name")
+        flag = "启用" if r.get("enabled") else "停用"
+        cnt = fires.get(name, 0)
+        live = active.get(name) or []
+        line = "  %-24s %s  触发 %s 次" % (name, flag, cnt)
+        if live:
+            line += "  生效中: " + ", ".join(
+                "PID %s(%ss)" % (x.get("pid"), x.get("seconds")) for x in live)
+        print(line)
+        if r.get("desc"):
+            print("      %s" % r["desc"])
+    if args.json:
+        out({"rules": cfg.get("rules"), "state": st})
+
+
 def cmd_scene(args):
     act({"action": "apply_scene", "scene": args.name}, timeout=90)
 
@@ -406,6 +463,10 @@ def build_parser():
     s.set_defaults(func=cmd_train)
 
     sub.add_parser("health", help="内核存活与通道").set_defaults(func=cmd_health)
+
+    s = sub.add_parser("rules", help="自动规则引擎：总览 / 启停 / 重载")
+    s.add_argument("op", nargs="?", default="show", choices=["show", "start", "stop", "reload"])
+    s.set_defaults(func=cmd_rules)
     return p
 
 

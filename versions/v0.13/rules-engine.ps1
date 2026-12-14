@@ -47,7 +47,9 @@ $script:RulesStateFile  = Join-Path $PSScriptRoot "rules_state.json"
 $script:RulesLog        = Join-Path $PSScriptRoot "电脑算力调度中心_v3.log"
 $script:CpuSamples      = @{}     # procId -> @{PrevTotal; PrevTime}
 $script:RuleActive      = @{}     # ruleName-procId -> @{ProcId; Since; Rule; Prev}
-$script:RuleConditionAt = @{}     # ruleName -> @{ProcId; Since}  条件成立起始时间
+$script:RuleConditionAt = @{}     # ruleName-procId -> 条件成立起始时间
+$script:RuleReleaseAt   = @{}     # ruleName-procId -> until 条件成立起始时间（还原倒计时）
+$script:RuleFireCount   = @{}     # ruleName -> 触发次数（进程内累计，用于诊断抖动）
 $script:RulesLoadedAt   = $null   # 规则文件重读节流
 $script:CachedRules     = $null
 $script:RulesSkip       = @('Idle','System','Registry','Memory Compression','csrss','dwm','explorer','winlogon','lsass','services','svchost','fontdrvhost','conhost','Taskmgr','RuntimeBroker','ShellExperienceHost','SearchHost','TextInputHost','StartMenuExperienceHost','pwsh','powershell','python','DoubaoWork','llama-server','WmiPrvSE','sihost','taskhostw','ctfmon','audiodg','smss','wininit','spoolsv','SecurityHealthService','MsMpEng','NisSrv','Secure System','SystemSettings','ApplicationFrameHost')
@@ -63,6 +65,34 @@ function Write-RuleLog {
 }
 
 # ---------- CPU% 采样（两次 TotalProcessorTime 差分，评估间隔为窗口） ----------
+function Update-CpuPctMap {
+    # 一次遍历算完全部进程的 CPU%，避免逐进程 Get-Process（350+ 次调用/2 秒太重）
+    # 与逐规则重复采样（同一 PID 被多条规则各算一次 → 窗口混乱、数值忽大忽小）。
+    param([object[]]$Procs)
+    $now = Get-Date
+    $cores = [Math]::Max(1, [int]$env:NUMBER_OF_PROCESSORS)
+    $map = @{}
+    $seen = @{}
+    foreach ($p in $Procs) {
+        $tp = $null
+        try { $tp = $p.TotalProcessorTime.TotalSeconds } catch { continue }   # 受保护/已退出进程取不到
+        if ($null -eq $tp) { continue }
+        $seen[$p.Id] = $true
+        $prev = $script:CpuSamples[$p.Id]
+        $script:CpuSamples[$p.Id] = @{ PrevTotal = $tp; PrevTime = $now }
+        if ($null -eq $prev) { $map[$p.Id] = 0.0; continue }
+        $dTotal = $tp - $prev.PrevTotal
+        $dTime = ($now - $prev.PrevTime).TotalSeconds
+        if ($dTime -le 0 -or $dTotal -lt 0) { $map[$p.Id] = 0.0; continue }
+        $map[$p.Id] = [Math]::Round(($dTotal / $dTime / $cores) * 100, 1)
+    }
+    # 清理已退出进程的采样，防止字典无限膨胀
+    foreach ($k in @($script:CpuSamples.Keys)) {
+        if (-not $seen.ContainsKey($k)) { $script:CpuSamples.Remove($k) | Out-Null }
+    }
+    return $map
+}
+
 function Get-CpuPct {
     param([int]$ProcId, [double]$IntervalSec)
     $p = Get-Process -Id $ProcId -ErrorAction SilentlyContinue
@@ -116,6 +146,7 @@ function Read-RuleFile {
 function Test-RuleCondition {
     param($Cond, [object]$Proc, [double]$CpuPct, [double]$IntervalSec, [bool]$IsForeground)
     if ($null -eq $Proc) { return $false }
+    if ($null -eq $Cond) { return $false }
     if ($Cond.process_name -and $Proc.Name -notmatch $Cond.process_name) { return $false }
     if ($Cond.is_foreground -and -not $IsForeground) { return $false }
     if ($Cond.not_foreground -and $IsForeground) { return $false }
@@ -255,86 +286,108 @@ function Restore-RuleAction {
 function Invoke-RulesEngineOnce {
     $rules = Read-RuleFile
     if (-not $rules) { return }
-    $interval = 2.0
     $fgPid = Get-ForegroundPid
     $now = Get-Date
-    $procs = Get-Process -ErrorAction SilentlyContinue
+    $procs = @(Get-Process -ErrorAction SilentlyContinue)
+    $cpuMap = Update-CpuPctMap -Procs $procs
+    $live = @{}
+    foreach ($p in $procs) { $live[[int]$p.Id] = $true }
 
     foreach ($rule in $rules) {
         if (-not $rule.enabled) { continue }
-        $rname = $rule.name
-        # 1) 找匹配进程
-        $targets = @()
-        foreach ($p in $procs) {
-            if ($rule.when.process_name -and $p.Name -notmatch $rule.when.process_name) { continue }
-            $targets += $p
-        }
-        if ($targets.Count -eq 0) {
-            # 规则目标不存在：条件不再成立，重置计数并还原已触发状态
-            if ($script:RuleConditionAt.ContainsKey($rname)) { $script:RuleConditionAt.Remove($rname) | Out-Null }
-            foreach ($key in @($script:RuleActive.Keys)) {
-                if ($key -like "$rname-*") { Restore-RuleAction -Key $key -Proc $null }
-            }
-            continue
-        }
-        $target = $targets[0]
-        $cpu = Get-CpuPct -ProcId $target.Id -IntervalSec $interval
-        if ($null -eq $cpu) { $cpu = 0.0 }
-        $isFg = ($fgPid -and $target.Id -eq $fgPid)
-        $condOk = Test-RuleCondition -Cond $rule.when -Proc $target -CpuPct $cpu -IntervalSec $interval -IsForeground $isFg
+        $rname = [string]$rule.name
+        if (-not $rname) { continue }
 
-        if ($condOk) {
-            # 条件成立：记录/累计持续时间
-            if (-not $script:RuleConditionAt.ContainsKey($rname)) {
-                $script:RuleConditionAt[$rname] = @{ ProcId = $target.Id; Since = $now }
-            } else {
-                $rec = $script:RuleConditionAt[$rname]
-                if ($rec.ProcId -ne $target.Id) { $script:RuleConditionAt[$rname] = @{ ProcId = $target.Id; Since = $now } }
-            }
-            $needSec = if ($rule.when.for_seconds) { [double]$rule.when.for_seconds } else { 0 }
-            $since = $script:RuleConditionAt[$rname].Since
-            $activeKey = "$rname-$($target.Id)"
-            if ((($now - $since).TotalSeconds -ge $needSec) -and -not $script:RuleActive.ContainsKey($activeKey)) {
-                # 触发前记录原值（规则状态由本函数统一管理，避免重复 key）
+        # 候选进程：
+        #   - 规则写了 process_name → 按名字正则筛（同名多进程全部纳入）
+        #   - 没写 process_name（"后台高 CPU"这类通用规则）→ 按 CPU 降序取前 12 个
+        # 旧实现只取 $targets[0]，通用规则永远落在 Get-Process 的第一个元素上，
+        # 那是台静止进程，cpu_gt_pct 永不成立——实测该规则历史触发 0 次。
+        if ($rule.when.process_name) {
+            $cands = @($procs | Where-Object { $_.Name -match $rule.when.process_name })
+        } else {
+            $cands = @($procs | Sort-Object { [double]$cpuMap[[int]$_.Id] } -Descending |
+                       Select-Object -First 12)
+        }
+        # 注意：这里不能 continue —— 候选为空时仍要走阶段二，
+        # 否则「目标进程还在但已不掉出候选」的 active 项会永远等不到还原。
+        $needSec = if ($rule.when.for_seconds) { [double]$rule.when.for_seconds } else { 0 }
+
+        # ---- 阶段一：对候选进程做「触发」判定 ----
+        foreach ($p in $cands) {
+            $procId = [int]$p.Id
+            $key = "$rname-$procId"
+            if ($script:RuleActive.ContainsKey($key)) { continue }   # 已生效的交给阶段二
+            $cpu = [double]$cpuMap[$procId]
+            $isFg = ($fgPid -and $procId -eq $fgPid)
+            $condOk = Test-RuleCondition -Cond $rule.when -Proc $p -CpuPct $cpu -IntervalSec 2.0 -IsForeground $isFg
+
+            if (-not $condOk) { $script:RuleConditionAt.Remove($key) | Out-Null; continue }
+            if (-not $script:RuleConditionAt.ContainsKey($key)) { $script:RuleConditionAt[$key] = $now }
+            if (((($now - $script:RuleConditionAt[$key]).TotalSeconds) -ge $needSec)) {
                 $prevCls = $null
-                $tp = Get-Process -Id $target.Id -ErrorAction SilentlyContinue
-                if ($tp) { $prevCls = [string]$tp.PriorityClass }
-                $ok = Invoke-RuleAction -Then $rule.then -Proc $target
-                if ($ok) {
-                    $script:RuleActive[$activeKey] = @{ ProcId = $target.Id; Since = $now; Rule = $rname; Prev = $prevCls }
-                    Write-RuleLog "INFO" "规则触发: $rname -> $($target.Name)($($target.Id))"
+                try { $prevCls = [string]$p.PriorityClass } catch {}
+                if (Invoke-RuleAction -Then $rule.then -Proc $p) {
+                    $script:RuleActive[$key] = @{ ProcId = $procId; Since = $now; Rule = $rname; Prev = $prevCls }
+                    $script:RuleReleaseAt.Remove($key) | Out-Null
+                    if (-not $script:RuleFireCount.ContainsKey($rname)) { $script:RuleFireCount[$rname] = 0 }
+                    $script:RuleFireCount[$rname]++
+                    Write-RuleLog "INFO" "规则触发: $rname -> $($p.Name)($procId) cpu=$cpu%"
                 }
             }
-        } else {
-            # 条件不成立：重置计时
-            if ($script:RuleConditionAt.ContainsKey($rname)) { $script:RuleConditionAt.Remove($rname) | Out-Null }
         }
 
-        # 2) until 检查：已触发且条件满足 → 还原
+        # ---- 阶段二：对全部已生效项做「还原」判定 ----
+        # 必须独立于候选集：进程负载掉到 0 后不会出现在「CPU 前 12 名」里，
+        # 若还把 until 检查绑在候选上，它会永远等不到还原（实测 node 降到 0%
+        # 仍卡在 BelowNormal 34 秒）。旧实现单独遍历 active 表反而是对的。
         foreach ($key in @($script:RuleActive.Keys)) {
-            if ($key -notlike "$rname-*") { continue }
             $rec = $script:RuleActive[$key]
-            $tp = Get-Process -Id $rec.ProcId -ErrorAction SilentlyContinue
-            if (-not $tp) { $script:RuleActive.Remove($key) | Out-Null; continue }
-            $tcpu = Get-CpuPct -ProcId $rec.ProcId -IntervalSec $interval
-            if ($null -eq $tcpu) { $tcpu = 0.0 }
-            $tcond = Test-RuleCondition -Cond $rule.until -Proc $tp -CpuPct $tcpu -IntervalSec $interval -IsForeground $isFg
-            if ($tcond) {
-                Restore-RuleAction -Key $key -Proc $tp
+            if ($rec.Rule -ne $rname) { continue }
+            if (-not $rule.until) { continue }
+            $procId = [int]$rec.ProcId
+            $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
+            if (-not $p) { continue }        # 退出清理在循环外统一做
+            $cpu = [double]$cpuMap[$procId]
+            $isFg = ($fgPid -and $procId -eq $fgPid)
+            $ucond = Test-RuleCondition -Cond $rule.until -Proc $p -CpuPct $cpu -IntervalSec 2.0 -IsForeground $isFg
+            if (-not $ucond) { $script:RuleReleaseAt.Remove($key) | Out-Null; continue }
+            if (-not $script:RuleReleaseAt.ContainsKey($key)) { $script:RuleReleaseAt[$key] = $now }
+            $needU = if ($rule.until.for_seconds) { [double]$rule.until.for_seconds } else { 0 }
+            if (((($now - $script:RuleReleaseAt[$key]).TotalSeconds) -ge $needU)) {
+                Restore-RuleAction -Key $key -Proc $p
+                $script:RuleConditionAt.Remove($key) | Out-Null
+                $script:RuleReleaseAt.Remove($key) | Out-Null
             }
         }
     }
+
+    # 进程已退出的残留状态：无法还原，只能丢弃（否则 RuleActive 会一直挂着一个不存在的 PID）
+    foreach ($key in @($script:RuleActive.Keys)) {
+        $rid = [int]$script:RuleActive[$key].ProcId
+        if (-not $live.ContainsKey($rid)) {
+            $script:RuleActive.Remove($key) | Out-Null
+            $script:RuleReleaseAt.Remove($key) | Out-Null
+            $script:RuleConditionAt.Remove($key) | Out-Null
+        }
+    }
+
     # 状态落盘（心跳上报）
     $activeList = @()
     foreach ($key in $script:RuleActive.Keys) {
         $rec = $script:RuleActive[$key]
-        $activeList += [pscustomobject]@{ rule = $rec.Rule; pid = $rec.ProcId }
+        $since = 0
+        try { $since = [int]((Get-Date) - $rec.Since).TotalSeconds } catch {}
+        $activeList += [pscustomobject]@{ rule = $rec.Rule; pid = $rec.ProcId; seconds = $since }
     }
+    $fire = [pscustomobject]@{}
+    foreach ($k in $script:RuleFireCount.Keys) { Add-Member -InputObject $fire -NotePropertyName $k -NotePropertyValue $script:RuleFireCount[$k] }
     $state = [pscustomobject]@{
         time = (Get-Date -Format "yyyy-MM-dd HH:mm:ss")
         running = $script:RulesRunning
         foreground_pid = $fgPid
         rules_active = $activeList
+        fire_counts = $fire
     }
     try {
         $state | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:RulesStateFile -Encoding utf8
@@ -360,5 +413,6 @@ function Stop-RulesEngine {
         Restore-RuleAction -Key $key -Proc $null
     }
     $script:RuleConditionAt.Clear()
+    $script:RuleReleaseAt.Clear()
     Write-RuleLog "INFO" "规则引擎已停止，全部规则状态已还原"
 }

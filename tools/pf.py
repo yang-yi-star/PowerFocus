@@ -1,0 +1,359 @@
+# -*- coding: utf-8 -*-
+"""pf —— PowerFocus 命令行。不开界面，直接在终端调度本机算力。
+
+设计原则
+========
+1. **一条命令只做一件事**，参数用平白的名字，不用 JSON。
+2. 所有动作最终都落到内核的 action 白名单，不新造语义。
+3. 客户端侧再做一次白名单校验：写错的动作名不会被发进内核。
+4. 输出给人看，也给 AI 看（`--json` 出机器可读）。
+
+用法
+====
+    pf                      # 等同 pf status
+    pf status               # 整机 + 调度 + 模型服务状态
+    pf procs [关键词]       # 进程表（按内存）
+    pf models               # 模型注册表与档位
+    pf load Qwen3-8B        # 加载模型开推理服务（默认端口 8081）
+    pf unload               # 停掉推理服务
+    pf chat "你好" --model Qwen3-8B
+    pf boost <gguf路径|模型名> [--profile safe_8k] [--apply]
+    pf focus <进程名或PID>  # 聚焦（GodMode）
+    pf unfocus
+    pf trim                 # 内存回收
+    pf scenes               # 场景列表
+    pf scene gaming         # 应用场景
+    pf health               # 内核存活与通道
+
+端口说明：内核历史上把推理服务端口默认成 8080，而 8080 常被别的程序占着
+（本机是 DeepSeek Harness）。所以 pf 默认用 8081，可用 --port 覆盖。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "mcp" / "powerfocus_mcp"))
+import direct  # noqa: E402
+
+# Windows 控制台默认 GBK，中文进程名会变乱码；统一按 UTF-8 输出。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+DEFAULT_PORT = 8081
+MODEL_KEY_FILE = ROOT / ".model_key"
+
+# 只放行这些 action：写错的名字不会被下发内核
+WRITABLE = {
+    "status", "focus", "unfocus", "set_priority", "set_power_plan",
+    "trim_memory", "set_io_priority", "set_net_qos", "apply_scene",
+    "list_scenes", "list_apps", "request_power", "release_power",
+    "list_requests", "mem_guard", "router_status", "list_model_profiles",
+    "model_identity", "start_router", "stop_router", "boost_model",
+    "suspend_process", "resume_process",
+}
+
+
+# ---------------------------------------------------------------- 基础
+
+def kernel():
+    d = direct.DirectKernel.discover(os.environ.get("POWERFOCUS_ROOT"))
+    if d is None:
+        die("找不到 PowerFocus 内核目录。请设置 POWERFOCUS_ROOT 指向安装目录。")
+    return d
+
+
+def die(msg: str, code: int = 2):
+    print(msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
+def act(cmd: dict, timeout: float = 30.0, quiet: bool = False):
+    """下发一条内核动作，返回回执文本。"""
+    action = str(cmd.get("action") or "")
+    if action not in WRITABLE:
+        die("拒绝执行：动作 '%s' 不在白名单内。" % action)
+    d = kernel()
+    ok, text = d.call(cmd, timeout=timeout)
+    if not quiet:
+        print(text.strip())
+    return ok, text
+
+
+def out(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+# ---------------------------------------------------------------- 推理服务
+
+def model_key() -> str:
+    try:
+        return MODEL_KEY_FILE.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return ""
+
+
+def http_json(port: int, path: str, payload: dict | None = None, timeout: float = 20.0):
+    url = "http://127.0.0.1:%d%s" % (port, path)
+    headers = {"Authorization": "Bearer " + model_key()} if model_key() else {}
+    body = None
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST" if body else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def port_busy(port: int) -> bool:
+    try:
+        conn = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-NetTCPConnection -LocalPort %d -State Listen -ErrorAction SilentlyContinue)"
+             " | Select-Object -First 1 -ExpandProperty OwningProcess" % port],
+            capture_output=True, text=True, timeout=10)
+        return bool(conn.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+# ---------------------------------------------------------------- 子命令
+
+def cmd_status(args):
+    d = kernel()
+    info = d.describe()
+    st = d.status()
+    print("内核   %s  %s" % (info["kernel"], "在线" if info["kernel_alive"] else "离线"))
+    if st:
+        print("时间   %s" % st.get("time", "-"))
+        plan = str(st.get("power_plan") or "")
+        if "高性能" in plan:
+            plan = "高性能"
+        elif "平衡" in plan:
+            plan = "平衡"
+        if plan:
+            print("电源   %s" % plan)
+        if st.get("target_name"):
+            print("聚焦   %s (PID %s) %s" % (st.get("target_name"), st.get("target_pid"),
+                                            st.get("focus_mode") or ""))
+        else:
+            print("聚焦   无")
+        top = st.get("top_cpu") or []
+        if top:
+            brief = ", ".join("%s %s%%" % (t.get("name"), t.get("cpu_pct")) for t in top[:3])
+            print("忙     %s" % brief)
+    ok, text = d.call({"action": "router_status", "port": args.port}, timeout=15)
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else "-"
+    print("模型   %s" % first)
+    if args.json:
+        out({"kernel": info, "snapshot": st, "router": text})
+
+
+def cmd_procs(args):
+    d = kernel()
+    items = d.processes(limit=200)
+    q = (args.query or "").strip().lower()
+    if q:
+        items = [i for i in items if q in str(i["name"]).lower() or q == str(i["pid"])]
+    if args.json:
+        out(items)
+        return
+    print("%-28s %-8s %10s" % ("进程", "PID", "内存MB"))
+    for i in items[:args.limit]:
+        print("%-28s %-8s %10s" % (i["name"][:28], i["pid"], i["mem_mb"]))
+
+
+def cmd_models(args):
+    act({"action": "list_model_profiles"}, timeout=30)
+
+
+def cmd_load(args):
+    port = args.port
+    if port_busy(port):
+        die("端口 %d 已被占用。换一个：pf load %s --port 8082" % (port, args.model or ""))
+    cmd = {"action": "start_router", "port": port, "timeout_sec": 120}
+    if args.model:
+        cmd["model"] = args.model
+    ok, text = act(cmd, timeout=180)
+    if not ok:
+        return
+    print("\n已就绪：http://127.0.0.1:%d/v1   （鉴权用 %s）" % (port, MODEL_KEY_FILE))
+    try:
+        data = http_json(port, "/v1/models", timeout=10)
+        ids = [m.get("id") for m in data.get("data", [])]
+        print("可调用模型：%s" % ", ".join(ids))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        print("（列举模型失败：%s）" % e)
+
+
+def cmd_unload(args):
+    act({"action": "stop_router"}, timeout=60)
+
+
+def cmd_chat(args):
+    port = args.port
+    payload = {
+        "model": args.model,
+        "messages": [{"role": "user", "content": args.text}],
+        "max_tokens": args.max_tokens,
+        "temperature": args.temperature,
+    }
+    try:
+        r = http_json(port, "/v1/chat/completions", payload, timeout=args.timeout)
+    except urllib.error.HTTPError as e:
+        die("模型服务返回 %s：%s" % (e.code, e.read().decode("utf-8", "replace")[:300]))
+    except (urllib.error.URLError, OSError) as e:
+        die("连不上 %d 端口的模型服务（%s）。先执行：pf load %s" % (port, e, args.model))
+    msg = r["choices"][0]["message"]
+    body = (msg.get("content") or "").strip()
+    think = (msg.get("reasoning_content") or "").strip()
+    if think and args.show_think:
+        print("[思考]\n%s\n" % think)
+    print(body if body else "（模型只输出思考内容，没有正文；提高 --max-tokens 再试）")
+    u = r.get("usage") or {}
+    print("\n[token] prompt=%s completion=%s" % (u.get("prompt_tokens"), u.get("completion_tokens")))
+
+
+def cmd_boost(args):
+    cmd = {"action": "boost_model", "model": args.model}
+    if args.profile:
+        cmd["profile"] = args.profile
+    if args.ctx:
+        cmd["ctx"] = args.ctx
+    if args.apply:
+        cmd["apply"] = True
+    act(cmd, timeout=180)
+
+
+def cmd_focus(args):
+    cmd = {"action": "focus"}
+    if str(args.target).isdigit():
+        cmd["pid"] = int(args.target)
+    else:
+        cmd["process_name"] = args.target
+    if args.mode:
+        cmd["mode"] = args.mode
+    act(cmd, timeout=40)
+
+
+def cmd_unfocus(args):
+    act({"action": "unfocus"}, timeout=30)
+
+
+def cmd_trim(args):
+    act({"action": "trim_memory"}, timeout=60)
+
+
+def cmd_scenes(args):
+    act({"action": "list_scenes"}, timeout=20)
+
+
+def cmd_scene(args):
+    act({"action": "apply_scene", "scene": args.name}, timeout=90)
+
+
+def cmd_health(args):
+    d = kernel()
+    info = d.describe()
+    if args.json:
+        out(info)
+        return
+    print("根目录   %s" % info["root"])
+    print("内核     %s（%s）" % (info["kernel"], "在线" if info["kernel_alive"] else "离线"))
+    print("令牌     %s" % ("已就位" if info["token_present"] else "缺失"))
+    print("总线     %s" % info["bus_in"])
+
+
+# ---------------------------------------------------------------- 入口
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="pf", description="PowerFocus 命令行：不开界面调度本机算力",
+        formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    p.add_argument("--json", action="store_true", help="输出机器可读 JSON")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help="推理服务端口（默认 8081）")
+    sub = p.add_subparsers(dest="cmd")
+
+    def add_port(sp):
+        """子命令里也能写 --port；SUPPRESS 保证不覆盖写在命令前面的 --port。"""
+        sp.add_argument("--port", type=int, default=argparse.SUPPRESS,
+                        help="推理服务端口（默认 8081）")
+
+    s = sub.add_parser("status", help="整机状态")
+    add_port(s)
+    s.set_defaults(func=cmd_status)
+
+    s = sub.add_parser("procs", help="进程表")
+    s.add_argument("query", nargs="?", help="名称子串或 PID")
+    s.add_argument("--limit", type=int, default=25)
+    s.set_defaults(func=cmd_procs)
+
+    sub.add_parser("models", help="模型注册表与档位").set_defaults(func=cmd_models)
+
+    s = sub.add_parser("load", help="加载模型开推理服务")
+    s.add_argument("model", nargs="?", help="模型名（如 Qwen3-8B），省略则由内核按默认加载")
+    add_port(s)
+    s.set_defaults(func=cmd_load)
+
+    s = sub.add_parser("unload", help="停止推理服务")
+    add_port(s)
+    s.set_defaults(func=cmd_unload)
+
+    s = sub.add_parser("chat", help="向本地模型发一句话")
+    s.add_argument("text")
+    s.add_argument("--model", default="Qwen3-8B")
+    s.add_argument("--max-tokens", type=int, default=256)
+    s.add_argument("--temperature", type=float, default=0.7)
+    s.add_argument("--timeout", type=float, default=300)
+    s.add_argument("--show-think", action="store_true", help="显示思考过程")
+    add_port(s)
+    s.set_defaults(func=cmd_chat)
+
+    s = sub.add_parser("boost", help="按档案调参（默认 dry-run）")
+    s.add_argument("model", help="gguf 绝对路径或 preset 名")
+    s.add_argument("--profile", help="档位名，如 safe_8k")
+    s.add_argument("--ctx", type=int, help="上下文长度")
+    s.add_argument("--apply", action="store_true", help="真正执行（会重启模型服务）")
+    s.set_defaults(func=cmd_boost)
+
+    s = sub.add_parser("focus", help="聚焦进程")
+    s.add_argument("target", help="进程名或 PID")
+    s.add_argument("--mode", default="godmode", help="godmode / gentle")
+    s.set_defaults(func=cmd_focus)
+
+    sub.add_parser("unfocus", help="解除聚焦").set_defaults(func=cmd_unfocus)
+    sub.add_parser("trim", help="内存回收").set_defaults(func=cmd_trim)
+    sub.add_parser("scenes", help="场景列表").set_defaults(func=cmd_scenes)
+
+    s = sub.add_parser("scene", help="应用场景")
+    s.add_argument("name", help="inference / gaming / relax")
+    s.set_defaults(func=cmd_scene)
+
+    sub.add_parser("health", help="内核存活与通道").set_defaults(func=cmd_health)
+    return p
+
+
+def main(argv=None):
+    p = build_parser()
+    args = p.parse_args(argv)
+    if not getattr(args, "cmd", None):
+        args.func = cmd_status  # 不带子命令 = pf status
+    try:
+        args.func(args)
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

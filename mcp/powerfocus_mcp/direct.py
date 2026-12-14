@@ -239,40 +239,45 @@ class DirectKernel:
         return []
 
     def processes(self, limit: int = 120) -> list:
-        """无 GUI 时的进程清单：tasklist 取值，按内存降序。
+        """无 GUI 时的进程清单：CIM 取值（Unicode，避免 tasklist 的中文乱码）。
 
         内核的 focus/set_priority 都要 PID，所以这张表是直连模式能干活的前提。
         CPU% 需要两次采样差分，直连模式不做，宁可少一列也不给假数。
         """
-        import csv
         import subprocess
+        ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+              "Get-CimInstance Win32_Process | Select-Object Name,ProcessId,WorkingSetSize "
+              "| Sort-Object WorkingSetSize -Descending | Select-Object -First %d "
+              "| ConvertTo-Json -Compress" % max(1, int(limit)))
         try:
             out = subprocess.run(
-                ["tasklist", "/fo", "csv", "/nh"],
-                capture_output=True, text=True, timeout=15,
-                encoding="mbcs", errors="replace",
-            ).stdout
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=30,
+            ).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return []
+        if not out:
+            return []
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return []
+        if isinstance(data, dict):
+            data = [data]
         rows = []
-        for line in out.splitlines():
-            line = line.strip()
-            if not line or not line.startswith('"'):
+        for it in data:
+            if not isinstance(it, dict):
                 continue
+            name = str(it.get("Name") or "")
+            ws = it.get("WorkingSetSize") or 0
             try:
-                name, pid, _session, _sess_no, mem = next(csv.reader([line]))[:5]
-            except (ValueError, StopIteration):
-                continue
-            mb = 0
-            digits = re.sub(r"[^\d]", "", mem or "")
-            if digits:
-                kb = int(digits)
-                mb = round(kb / 1024, 1) if "K" in mem else round(kb / 1024 / 1024, 1)
+                mb = round(int(ws) / 1024 / 1024, 1)
+            except (TypeError, ValueError):
+                mb = 0.0
             rows.append({"name": name.replace(".exe", ""), "exe": name,
-                         "pid": int(pid) if str(pid).isdigit() else pid,
-                         "mem_mb": mb})
-        rows.sort(key=lambda r: r["mem_mb"], reverse=True)
-        return rows[:limit]
+                         "pid": it.get("ProcessId"), "mem_mb": mb})
+        return rows
 
     def describe(self) -> dict:
         return {

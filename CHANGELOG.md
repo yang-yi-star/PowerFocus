@@ -17,6 +17,24 @@
 
 ## [Unreleased]
 
+### 规则引擎：抖动、空转、还原失效三处修复
+
+- `until.for_seconds` 之前被完全忽略：条件一瞬间满足就还原，导致优先级
+  「提升→打回」反复。`inference-godmode` 历史累计触发 **1500 次**，
+  实测 30 秒内抖 15 次。现在必须连续满足才还原。
+- 没有 `process_name` 的通用规则只检查 `$targets[0]`（`Get-Process` 的第一个元素，
+  通常是个静止进程），`restrain-background-cpu` **历史触发 0 次**。现在按 CPU
+  降序取候选、逐进程判定。
+- 还原判定原先绑在候选集里，进程负载掉到 0 后掉出「CPU 前 12 名」就永远等不到
+  还原（实测卡在 BelowNormal 34 秒）。现在触发与还原解耦。
+- `restrain-background-cpu` 的 `cpu_gt_pct` 由 25 改为 2：阈值是**整机口径**，
+  32 核机器上 3.1 约为吃满 1 核，25 需要 8 个满核，单进程不可能达到。
+  口径已写进 `rules.json` 的 `_说明`。
+- CPU 采样改为一次快照批量计算：361 个进程 **14ms**（旧实现每条规则对每个
+  进程各调一次 `Get-Process`，约 700 次/2 秒）。
+- 新增 `tests/ps/test_rules_engine.ps1`（22 项，注入式，不碰真实进程）与
+  `pf rules [show|start|stop|reload]` 管理入口。
+
 ### 训练接管不再依赖界面
 
 - 新增 `mcp/powerfocus_mcp/train.py`：训练接管逻辑（预演 / 生效 / 还原）独立成层，

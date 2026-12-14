@@ -52,6 +52,7 @@ $script:RuleReleaseAt   = @{}     # ruleName-procId -> until 条件成立起始�
 $script:RuleFireCount   = @{}     # ruleName -> 触发次数（进程内累计，用于诊断抖动）
 $script:RulesLoadedAt   = $null   # 规则文件重读节流
 $script:CachedRules     = $null
+$script:SeenPids       = @{}     # procId -> 首次见到的时间；on_start 规则靠它识别"刚启动的进程"
 $script:RulesSkip       = @('Idle','System','Registry','Memory Compression','csrss','dwm','explorer','winlogon','lsass','services','svchost','fontdrvhost','conhost','Taskmgr','RuntimeBroker','ShellExperienceHost','SearchHost','TextInputHost','StartMenuExperienceHost','pwsh','powershell','python','DoubaoWork','llama-server','WmiPrvSE','sihost','taskhostw','ctfmon','audiodg','smss','wininit','spoolsv','SecurityHealthService','MsMpEng','NisSrv','Secure System','SystemSettings','ApplicationFrameHost')
 
 # ---------- 日志（优先复用调用方 v2 的 Write-Log，独立测试时自建） ----------
@@ -341,17 +342,41 @@ function Invoke-RulesEngineOnce {
     $live = @{}
     foreach ($p in $procs) { $live[[int]$p.Id] = $true }
 
+    # ---- 新进程追踪（on_start 规则的唯一依据） ----
+    # 为什么不能靠 CPU：新进程第一次采样必然拿到 0（增量需要两次快照），
+    # 所以纯 CPU 规则对新进程至少慢一个采样周期 + for_seconds。
+    # 「一启动就套动作」只能靠 PID 首次出现来判定。
+    $fresh = @{}
+    foreach ($p in $procs) {
+        $procId0 = [int]$p.Id
+        if (-not $script:SeenPids.ContainsKey($procId0)) { $fresh[$procId0] = $true }
+        $script:SeenPids[$procId0] = $now
+    }
+    # 清掉已退出的 PID，否则 PID 复用时会把它误认成老进程、on_start 永不触发
+    foreach ($k in @($script:SeenPids.Keys)) {
+        if (-not $live.ContainsKey([int]$k)) { $script:SeenPids.Remove($k) }
+    }
+
     foreach ($rule in $rules) {
         if (-not $rule.enabled) { continue }
         $rname = [string]$rule.name
         if (-not $rname) { continue }
 
         # 候选进程：
+        #   - on_start 规则 → 只看"本轮刚出现"的 PID，必须带 process_name（防对所有新进程开火）
         #   - 规则写了 process_name → 按名字正则筛（同名多进程全部纳入）
         #   - 没写 process_name（"后台高 CPU"这类通用规则）→ 按 CPU 降序取前 12 个
         # 旧实现只取 $targets[0]，通用规则永远落在 Get-Process 的第一个元素上，
         # 那是台静止进程，cpu_gt_pct 永不成立——实测该规则历史触发 0 次。
-        if ($rule.when.process_name) {
+        $isOnStart = [bool]$rule.when.on_start
+        if ($isOnStart) {
+            if (-not $rule.when.process_name) {
+                Write-RuleLog "WARN" "规则 $rname 声明 on_start 却没写 process_name，已跳过（否则会对所有新进程开火）"
+                continue
+            }
+            $cands = @($procs | Where-Object {
+                $fresh.ContainsKey([int]$_.Id) -and $_.Name -match $rule.when.process_name })
+        } elseif ($rule.when.process_name) {
             $cands = @($procs | Where-Object { $_.Name -match $rule.when.process_name })
         } else {
             $cands = @($procs | Sort-Object { [double]$cpuMap[[int]$_.Id] } -Descending |
@@ -359,7 +384,7 @@ function Invoke-RulesEngineOnce {
         }
         # 注意：这里不能 continue —— 候选为空时仍要走阶段二，
         # 否则「目标进程还在但已不掉出候选」的 active 项会永远等不到还原。
-        $needSec = if ($rule.when.for_seconds) { [double]$rule.when.for_seconds } else { 0 }
+        $needSec = if ($isOnStart) { 0 } elseif ($rule.when.for_seconds) { [double]$rule.when.for_seconds } else { 0 }
 
         # ---- 阶段一：对候选进程做「触发」判定 ----
         foreach ($p in $cands) {
@@ -368,7 +393,14 @@ function Invoke-RulesEngineOnce {
             if ($script:RuleActive.ContainsKey($key)) { continue }   # 已生效的交给阶段二
             $cpu = [double]$cpuMap[$procId]
             $isFg = ($fgPid -and $procId -eq $fgPid)
-            $condOk = Test-RuleCondition -Cond $rule.when -Proc $p -CpuPct $cpu -IntervalSec 2.0 -IsForeground $isFg
+            if ($isOnStart) {
+                # on_start 不看 CPU/内存（新进程第一次采样必然是 0），
+                # 但仍要过一遍保护性条件：系统关键进程名 + 系统目录路径一律不动。
+                $condOk = Test-RuleCondition -Cond @{ not_in_whitelist = $true } -Proc $p `
+                            -CpuPct $cpu -IntervalSec 2.0 -IsForeground $isFg
+            } else {
+                $condOk = Test-RuleCondition -Cond $rule.when -Proc $p -CpuPct $cpu -IntervalSec 2.0 -IsForeground $isFg
+            }
 
             if (-not $condOk) { $script:RuleConditionAt.Remove($key) | Out-Null; continue }
             if (-not $script:RuleConditionAt.ContainsKey($key)) { $script:RuleConditionAt[$key] = $now }

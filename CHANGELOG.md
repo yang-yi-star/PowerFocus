@@ -17,6 +17,20 @@
 
 ## [Unreleased]
 
+### 规则引擎：新增 on_start（进程启动即生效）
+
+- 此前所有规则都靠 CPU 采样判定，而新进程第一次采样必然是 0（增量要两次快照），
+  再叠 `for_seconds`，等于新进程至少慢一拍才被管。`restrain-background-cpu` 实测
+  对 TiWorker 是「起了一阵才压」。
+- 新增 `when.on_start`：只认「这一轮刚出现的 PID」，不看 CPU/内存，也不必写
+  `for_seconds`。必须同时写 `process_name`，否则引擎拒绝执行并记 WARN
+  （防止一条 `on_start:true` 对所有新进程开火）。
+- 仍强制过一遍保护条件（系统关键进程名 + 系统目录路径），on_start 不是免检通道。
+- `SeenPids` 每轮清理已退出 PID，避免 PID 复用被误认成老进程致 on_start 永不触发。
+- 实测：新起 node 进程，**2 秒内**优先级 Normal → BelowNormal，日志 `cpu=0%`，
+  证明完全不依赖采样。引擎测试 33 → **35 项**。
+- `rules.json` 加两条 `enabled:false` 模板：下载/同步类启动即压制、游戏启动即提升。
+
 ### 规则引擎：抖动、空转、还原失效三处修复
 
 - `until.for_seconds` 之前被完全忽略：条件一瞬间满足就还原，导致优先级

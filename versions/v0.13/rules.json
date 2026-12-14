@@ -1,5 +1,5 @@
 {
-  "_说明": "阶段四规则引擎定义（电脑算力调度中心 v2）。规则按顺序评估，命中 when 条件（持续 for_seconds 秒）执行 then 动作；until 条件满足后自动还原。condition 字段说明：process_name=进程名(支持正则)，cpu_gt_pct=CPU%大于(整机口径,32核机器上3.1约等于吃满1核)，mem_gt_mb=内存MB大于，is_foreground=true=仅当前前台进程，not_foreground=true=仅非前台进程，not_in_whitelist=true=排除系统白名单，not_authorized=true=排除授权清单(保护已开后门的进程)。动作：focus(mode: gentle/aggressive/godmode)/demote(level: idle/below_normal)/ecoqos/affinity(cores)/trim/power(plan: high/balanced)。",
+  "_说明": "阶段四规则引擎定义（电脑算力调度中心 v2）。规则按顺序评估，命中 when 条件（持续 for_seconds 秒）执行 then 动作；until 条件满足后自动还原。condition 字段说明：process_name=进程名(支持正则)，cpu_gt_pct=CPU%大于(整机口径,32核机器上3.1约等于吃满1核)，mem_gt_mb=内存MB大于，is_foreground=true=仅当前前台进程，not_foreground=true=仅非前台进程，not_in_whitelist=true=排除系统白名单，not_authorized=true=排除授权清单(保护已开后门的进程)，on_start=true=进程刚启动就执行(不写 cpu/内存条件，也不必写 for_seconds；必须同时写 process_name，否则引擎会拒绝该规则以防对所有新进程开火)。动作：focus(mode: gentle/aggressive/godmode)/demote(level: idle/below_normal)/ecoqos/affinity(cores)/trim/power(plan: high/balanced)。",
   "rules": [
     {
       "name": "inference-godmode",
@@ -38,6 +38,32 @@
       "until": {
         "cpu_lt_pct": 8,
         "for_seconds": 20
+      }
+    },
+    {
+      "name": "onstart-demote-heavy-bg",
+      "enabled": false,
+      "desc": "模板：下载/同步类程序一启动就压到低于正常，避免开机后瞬间抢满 CPU。要用就把 enabled 改 true",
+      "when": {
+        "on_start": true,
+        "process_name": "Thunder|aria2c|qbittorrent|baidunetdisk|OneDrive|Dropbox"
+      },
+      "then": {
+        "action": "demote",
+        "level": "below_normal"
+      }
+    },
+    {
+      "name": "onstart-boost-game",
+      "enabled": false,
+      "desc": "模板：游戏一启动就提到高优先级并锁高性能电源计划。要用就把 enabled 改 true",
+      "when": {
+        "on_start": true,
+        "process_name": "GTA5|RDR2|eldenring|Cyberpunk2077|Minecraft"
+      },
+      "then": {
+        "action": "focus",
+        "mode": "aggressive"
       }
     }
   ]

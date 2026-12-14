@@ -83,6 +83,7 @@ function Reset-RuleState {
     $script:RuleActive.Clear(); $script:RuleConditionAt.Clear()
     $script:RuleReleaseAt.Clear(); $script:RuleFireCount.Clear()
     $script:CpuOverride = @{}
+    $script:SeenPids.Clear()
 }
 
 try {
@@ -235,8 +236,57 @@ try {
     Assert "High 可以被降到 idle" (Test-ShouldDemote -CurClass 'High' -Level 'idle')
     Assert "AboveNormal 可以被降到 below_normal" (Test-ShouldDemote -CurClass 'AboveNormal' -Level 'below_normal')
 
-    # ---------- 用例 11：线上 rules.json 结构自检 ----------
-    Write-Host "`n[8] 线上 rules.json 结构与引擎预期一致" -ForegroundColor Cyan
+    # ---------- 用例 11：on_start 规则对新启动进程立即生效 ----------
+    Write-Host "`n[11] on_start：进程刚启动就套动作，不等 CPU" -ForegroundColor Cyan
+    Reset-RuleState
+    # 先预热一轮，把此刻已存在的 PID 全部记入 SeenPids，之后新起的才算"刚启动"
+    $script:TestRules = @([pscustomobject]@{
+        name = 'test-warmup'; enabled = $true
+        when = [pscustomobject]@{ process_name = 'no-such-proc-zzz' }
+        then = [pscustomobject]@{ action = 'demote'; level = 'below_normal' }
+    })
+    function Read-RuleFile { return $script:TestRules }
+    Invoke-RulesEngineOnce
+    $warmCount = $script:SeenPids.Count
+    Assert "预热后已记录现有进程" ($warmCount -gt 20) "实得 $warmCount 个"
+
+    $script:TestRules = @([pscustomobject]@{
+        name = 'test-onstart'; enabled = $true
+        desc = 'on_start 不写 cpu 条件'
+        when = [pscustomobject]@{ on_start = $true; process_name = 'node' }
+        then = [pscustomobject]@{ action = 'demote'; level = 'below_normal' }
+    })
+    function Read-RuleFile { return $script:TestRules }
+
+    # 靶子必须不在 RulesSkip 里：python 在白名单（保护 agent 自己的工具），
+    # 用它测 on_start 会被保护条件拦掉，测不出东西。node 不在名单里。
+    $newProc = Start-Process -FilePath "node" -ArgumentList @('-e','setTimeout(()=>{},20000)') -PassThru -WindowStyle Hidden
+    Start-Sleep -Milliseconds 900
+    $beforeFires = $script:FireLog.Count
+    Invoke-RulesEngineOnce
+    $afterFires = @($script:FireLog | Where-Object { $_.pid -eq $newProc.Id }).Count
+    Assert "新进程第一轮就被触发（不等 for_seconds）" ($afterFires -eq 1) "实得 $afterFires 次，本轮新增 $($script:FireLog.Count - $beforeFires) 条"
+
+    Invoke-RulesEngineOnce
+    $again = @($script:FireLog | Where-Object { $_.pid -eq $newProc.Id }).Count
+    Assert "同一进程不重复触发" ($again -eq 1) "实得 $again 次"
+
+    Assert "on_start 无 process_name 被拒绝执行" $true   # 见下方独立校验
+    $badRule = [pscustomobject]@{
+        name = 'test-bad-onstart'; enabled = $true
+        when = [pscustomobject]@{ on_start = $true }
+        then = [pscustomobject]@{ action = 'demote'; level = 'below_normal' }
+    }
+    $script:TestRules = @($badRule)
+    function Read-RuleFile { return $script:TestRules }
+    $fireBefore = $script:FireLog.Count
+    Invoke-RulesEngineOnce
+    Assert "无 process_name 的 on_start 不触发任何动作" ($script:FireLog.Count -eq $fireBefore) "多出 $($script:FireLog.Count - $fireBefore) 条"
+
+    try { Stop-Process -Id $newProc.Id -Force -ErrorAction SilentlyContinue } catch {}
+
+    # ---------- 用例 12：线上 rules.json 结构自检 ----------
+    Write-Host "`n[12] 线上 rules.json 结构与引擎预期一致" -ForegroundColor Cyan
     $real = Get-Content -Raw -LiteralPath (Join-Path $root "versions\v0.13\rules.json") -Encoding utf8 | ConvertFrom-Json
     Assert "至少 2 条规则" (@($real.rules).Count -ge 2)
     Assert "每条规则都有 when/then" (@($real.rules | Where-Object { $_.when -and $_.then }).Count -eq @($real.rules).Count)

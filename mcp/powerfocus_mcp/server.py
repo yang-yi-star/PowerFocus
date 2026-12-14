@@ -85,6 +85,7 @@ _ACTIONS = (
     "model_identity", "start_router", "stop_router", "boost_model",
     "suspend_process", "resume_process", "authorize", "revoke",
     "kill_process", "stress_process",
+    "start_rules", "stop_rules", "list_rules", "apply_rules",
 )
 
 TOOLS: tuple[Tool, ...] = (
@@ -183,6 +184,23 @@ TOOLS: tuple[Tool, ...] = (
              "handle": {"type": "string", "description": "接管句柄，可省略"},
              "pid": {"type": "integer", "description": "训练进程 PID，可省略"},
          })),
+
+    # ---------- 规则引擎（直读本机文件，不依赖应用是否在跑） ----------
+    Tool("pf_rules_list",
+         "读取自动规则引擎：有哪些规则、是否启用、各自触发过几次、当前正在作用于哪些进程。"
+         "直读本机规则文件，桌面应用没开也能读到。无副作用。",
+         "GET", "/api/rules/direct"),
+    Tool("pf_rules_control",
+         "启停或重载自动规则引擎。start_rules=开启；stop_rules=停止并把所有被规则改过的优先级还原；"
+         "apply_rules=改完 rules.json 后重新加载。有副作用，必须确认。",
+         "POST", "/api/command", risk="write",
+         schema=_obj({
+             "action": {"type": "string",
+                        "enum": ["start_rules", "stop_rules", "apply_rules"],
+                        "description": "start_rules 开启 / stop_rules 停止并还原 / apply_rules 重载规则文件"},
+             "_timeout": {"type": "number", "description": "超时秒数，1~600，缺省 40"},
+             **_CONFIRM_PROP,
+         }, ("action",))),
 )
 
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
@@ -964,6 +982,65 @@ def _takeover_release(msg_id: Any, args: dict, rt: Runtime) -> dict:
     })
 
 
+def _execute_rules_list(msg_id: Any, args: dict, policy: Policy, rt: Runtime) -> dict:
+    """规则清单：直读内核目录里的 rules.json / rules_state.json。
+
+    为什么不走 /api：应用侧没有规则只读接口，而规则文件本身就在本机。
+    直读还有个好处——桌面应用没启动时照样能读到，两条通道结果完全一致。
+    """
+    root = direct_bus.resolve_root(policy.root)
+    if root is None:
+        return _tool_result(msg_id, {"ok": False, "error": "定位不到 PowerFocus 根目录（可用 POWERFOCUS_ROOT 指定）"}, True)
+    kernel = direct_bus.resolve_kernel(root)
+    if kernel is None:
+        return _tool_result(msg_id, {"ok": False, "error": "定位不到当前内核版本目录"}, True)
+
+    rule_file = kernel / "rules.json"
+    state_file = kernel / "rules_state.json"
+    try:
+        cfg = json.loads(rule_file.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return _tool_result(msg_id, {"ok": False, "error": "rules.json 不存在，规则引擎未部署"}, True)
+    except (OSError, ValueError) as e:
+        return _tool_result(msg_id, {"ok": False, "error": "rules.json 解析失败: %s" % e}, True)
+
+    try:
+        st = json.loads(state_file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        st = {}   # 状态文件缺失只代表引擎还没跑过，不影响规则定义本身
+
+    fires = st.get("fire_counts") or {}
+    active: dict = {}
+    for a in (st.get("rules_active") or []):
+        if not isinstance(a, dict):
+            continue
+        active.setdefault(a.get("rule"), []).append(
+            {"pid": a.get("pid"), "seconds": a.get("seconds")})
+
+    rules = []
+    for r in (cfg.get("rules") or []):
+        if not isinstance(r, dict):
+            continue
+        name = r.get("name")
+        rules.append({
+            "name": name,
+            "enabled": bool(r.get("enabled")),
+            "desc": r.get("desc"),
+            "fires": fires.get(name, 0),
+            "active": active.get(name, []),
+        })
+
+    return _tool_result(msg_id, {
+        "ok": True,
+        "kernel": kernel.name,
+        "running": st.get("running"),
+        "heartbeat": st.get("time"),
+        "foreground_pid": st.get("foreground_pid"),
+        "count": len(rules),
+        "rules": rules,
+    })
+
+
 def _execute_takeover(msg_id: Any, args: dict, policy: Policy, rt: Runtime,
                       params: dict | None = None) -> dict:
     t = TOOL_BY_NAME["pf_train_takeover"]
@@ -1174,6 +1251,8 @@ def handle(msg: Any, policy: Policy | None = None, rt: Runtime | None = None) ->
             return _execute_takeover(msg_id, args, policy, rt, params)
         if name == "pf_train_status":
             return _execute_train_status(msg_id, args, policy, rt, params)
+        if name == "pf_rules_list":
+            return _execute_rules_list(msg_id, args, policy, rt)
         t = TOOL_BY_NAME.get(str(name))
         if t is None:
             return _err(msg_id, -32602, "Unknown tool: %s" % name)

@@ -56,9 +56,10 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python mcp/powerfocus_mc
 
 `pf_health`、`pf_snapshot`、`pf_processes`、`pf_models`、`pf_scenes`、
 `pf_router_status`、`pf_security_status`、`pf_security_scan_status`、`pf_audit_log`、
-`pf_bootstrap_check`、`pf_parse_command`、`pf_train_status`。
+`pf_bootstrap_check`、`pf_parse_command`、`pf_train_status`、`pf_rules_list`。
 
-写工具（`pf_run_command`、`pf_boost_model`、`pf_chat`、`pf_security_scan`、`pf_train_takeover`）与高危工具
+写工具（`pf_run_command`、`pf_boost_model`、`pf_chat`、`pf_security_scan`、
+`pf_train_takeover`、`pf_rules_control`）与高危工具
 （`pf_install_component`）只有设置 `POWERFOCUS_MCP_ALLOW_WRITE=1`
 （安装类另需 `POWERFOCUS_MCP_ALLOW_INSTALL=1`）后才会出现在 `tools/list`。
 
@@ -98,6 +99,8 @@ commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.res
 | `pf_run_command` | 直接把 `action` 下发内核（仍受白名单与 nonce 确认约束） |
 | `pf_train_status` | 读本机 `%LOCALAPPDATA%\PowerFocus\pf-train\` 记录（命令行与 MCP 共用） |
 | `pf_train_takeover` | 训练接管：`dry_run` 出计划 / `apply` 真生效 / `release` 按基线还原。直连模式用 `pid`，`handle` 只在应用内有效 |
+| `pf_rules_list` | 直读内核目录的 `rules.json` / `rules_state.json`：规则名、启用、触发次数、当前生效进程。**应用没开也能读**，两条通道结果一致 |
+| `pf_rules_control` | 规则引擎启停与重载：`start_rules` / `stop_rules`（会还原所有被改过的优先级）/ `apply_rules`（改完 rules.json 后重载） |
 
 **直连模式下明确不可用**（会返回原因，不假装成功）：`pf_models`、`pf_router_status`、
 `pf_security_*`、`pf_audit_log`、`pf_bootstrap_check`、`pf_parse_command`、`pf_chat`、

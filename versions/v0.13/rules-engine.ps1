@@ -142,6 +142,35 @@ function Read-RuleFile {
     }
 }
 
+# ---------- 优先级语义排序 / 只降不升判断 ----------
+# Windows 枚举值大小与优先级次序无关（BELOW_NORMAL=16384 > NORMAL=32），
+# 必须按语义排序，不能比数值。
+function Get-Rank {
+    param($Cls)
+    switch ([string]$Cls) {
+        'Idle' { return 0 }
+        'BelowNormal' { return 1 }
+        'Normal' { return 2 }
+        'AboveNormal' { return 3 }
+        'High' { return 4 }
+        'RealTime' { return 5 }
+        default { return -1 }
+    }
+}
+
+function Test-ShouldDemote {
+    # demote 只能降不能升。实测 TiWorker 原值就是 Idle（比 BelowNormal 更低），
+    # 旧逻辑无条件设成 BelowNormal，等于把系统维护进程"提升"了，
+    # 同时还会让还原逻辑记错基线。
+    param($CurClass, [string]$Level)
+    $tgt = if ($Level -eq 'idle') { 'Idle' } else { 'BelowNormal' }
+    $cur = Get-Rank $CurClass
+    $t = Get-Rank ([System.Diagnostics.ProcessPriorityClass]::$tgt)
+    if ($t -eq -1) { return $false }
+    if ($cur -eq -1) { return $true }   # 读不到当前值，退回原行为，由调用方 catch
+    return $cur -gt $t
+}
+
 # ---------- 匹配条件 ----------
 function Test-RuleCondition {
     param($Cond, [object]$Proc, [double]$CpuPct, [double]$IntervalSec, [bool]$IsForeground)
@@ -150,7 +179,19 @@ function Test-RuleCondition {
     if ($Cond.process_name -and $Proc.Name -notmatch $Cond.process_name) { return $false }
     if ($Cond.is_foreground -and -not $IsForeground) { return $false }
     if ($Cond.not_foreground -and $IsForeground) { return $false }
-    if ($Cond.not_in_whitelist -and $Proc.Name -in $script:RulesSkip) { return $false }
+    if ($Cond.not_in_whitelist) {
+        if ($Proc.Name -in $script:RulesSkip) { return $false }
+        # 系统目录下的进程一律不动。
+        # 名字表只能穷举已知的，实测漏掉了 TiWorker（Windows 更新组件）——
+        # 它装更新时稳定吃 3% 以上，被规则降到 BelowNormal 会拖慢系统维护。
+        # 所以按可执行文件路径兜底，比继续往名字表里加更可靠。
+        $exe = $null
+        try { $exe = [string]$Proc.Path } catch {}
+        if ($exe -and $env:SystemRoot -and
+            $exe.StartsWith($env:SystemRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $false
+        }
+    }
     if ($Cond.not_authorized) {
         try {
             $authPath = Join-Path $PSScriptRoot "authorized_apps.json"
@@ -185,6 +226,10 @@ function Invoke-RuleAction {
             if (-not $p) { return $false }
             $fg = Get-ForegroundPid
             if ($fg -and $procId -eq $fg) { return $false }   # 前台进程保护双保险
+            if (-not (Test-ShouldDemote -CurClass $p.PriorityClass -Level $level)) {
+                Write-RuleLog "INFO" "规则动作: demote 跳过 $($Proc.Name)($procId)（当前 $($p.PriorityClass) 已不高于目标，不升权）"
+                return $false
+            }
             if ($level -eq 'idle') { $p.PriorityClass = 'Idle' } else { $p.PriorityClass = 'BelowNormal' }
             Write-RuleLog "INFO" "规则动作: demote $($Proc.Name)($procId) level=$level"
             return $true

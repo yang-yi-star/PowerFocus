@@ -87,8 +87,8 @@ def test_tools_list_deterministic_with_cache_hints():
     names_a = [t["name"] for t in a["result"]["tools"]]
     names_b = [t["name"] for t in b["result"]["tools"]]
     assert names_a == names_b == sorted(names_a)
-    # 默认只读 12 个：原 11 个（含 pf_security_scan_status）+ pf_train_status（训练接管状态查询，只读）
-    assert len(names_a) == len(set(names_a)) == 12
+    # 默认只读 13 个：原 11 个（含 pf_security_scan_status）+ pf_train_status + pf_rules_list
+    assert len(names_a) == len(set(names_a)) == 13
     assert a["result"]["ttlMs"] == 60000
     assert a["result"]["cacheScope"] == "server"
 

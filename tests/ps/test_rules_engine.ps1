@@ -204,7 +204,36 @@ try {
     Invoke-RulesEngineOnce               # 第二次：满 1 秒 → 还原
     Assert "掉出候选后仍被还原" (@($script:RestoreLog | Where-Object { $_.key -eq "test-fallout-$tid" }).Count -eq 1) "实得 $($script:RestoreLog.Count) 条还原"
 
-    # ---------- 用例 9：线上 rules.json 结构自检 ----------
+    # ---------- 用例 9：系统目录进程不得被压制（实测 TiWorker 被误降过） ----------
+    Write-Host "`n[9] 系统目录进程不被 not_in_whitelist 规则命中" -ForegroundColor Cyan
+    Reset-RuleState
+    $sysProc = Get-Process -Name 'svchost' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($sysProc) {
+        $exePath = $null
+        try { $exePath = $sysProc.Path } catch {}
+        Assert "取样进程确实在系统目录" ($exePath -and $exePath.StartsWith($env:SystemRoot, [System.StringComparison]::OrdinalIgnoreCase)) "path=$exePath"
+        Assert "not_in_whitelist 拒绝它" (-not (Test-RuleCondition -Cond ([pscustomobject]@{ not_in_whitelist = $true }) -Proc $sysProc -CpuPct 50 -IntervalSec 2 -IsForeground $false))
+    } else {
+        Write-Host "  SKIP  本机没有 svchost 可取" -ForegroundColor DarkGray
+    }
+    # TiWorker 不在名字表里，只能靠路径拦住
+    $ti = Get-Process -Name 'TiWorker' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ti) {
+        Assert "TiWorker 被路径兜住" (-not (Test-RuleCondition -Cond ([pscustomobject]@{ not_in_whitelist = $true }) -Proc $ti -CpuPct 50 -IntervalSec 2 -IsForeground $false))
+    } else {
+        Write-Host "  SKIP  当前没有 TiWorker 实例" -ForegroundColor DarkGray
+    }
+
+    # ---------- 用例 10：demote 只降不升（实测 TiWorker 原值 Idle 被"提升"） ----------
+    Write-Host "`n[10] demote 只能降不能升" -ForegroundColor Cyan
+    Assert "Idle 不再被降到 below_normal" (-not (Test-ShouldDemote -CurClass 'Idle' -Level 'below_normal'))
+    Assert "Idle 不再被降到 idle" (-not (Test-ShouldDemote -CurClass 'Idle' -Level 'idle'))
+    Assert "BelowNormal 不再被降到 below_normal" (-not (Test-ShouldDemote -CurClass 'BelowNormal' -Level 'below_normal'))
+    Assert "Normal 可以被降到 below_normal" (Test-ShouldDemote -CurClass 'Normal' -Level 'below_normal')
+    Assert "High 可以被降到 idle" (Test-ShouldDemote -CurClass 'High' -Level 'idle')
+    Assert "AboveNormal 可以被降到 below_normal" (Test-ShouldDemote -CurClass 'AboveNormal' -Level 'below_normal')
+
+    # ---------- 用例 11：线上 rules.json 结构自检 ----------
     Write-Host "`n[8] 线上 rules.json 结构与引擎预期一致" -ForegroundColor Cyan
     $real = Get-Content -Raw -LiteralPath (Join-Path $root "versions\v0.13\rules.json") -Encoding utf8 | ConvertFrom-Json
     Assert "至少 2 条规则" (@($real.rules).Count -ge 2)

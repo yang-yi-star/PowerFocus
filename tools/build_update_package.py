@@ -24,7 +24,10 @@ SIDECARS = ("VERSION.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "SBOM.cdx.json"
 BUNDLE_DIRS = ("tools",)
 EXCLUDE_SUFFIX = (".log", ".bak", ".pyc", ".tmp")
 EXCLUDE_NAMES = {".auth_token", "router.pid", "rules_state.json",
-                 "mem-guard.state.json"}
+                 "mem-guard.state.json",
+                 # 内核运行时锁/状态：应用在跑时被独占，打包会 PermissionError
+                 ".v3.lock", ".v2.lock", ".lock", "kernel.state.json",
+                 "heartbeat.json", "session.json"}
 EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".venv"}
 
 
@@ -38,6 +41,9 @@ def sha256(path: Path) -> str:
 
 def _skip(path: Path) -> bool:
     if path.name in EXCLUDE_NAMES or path.suffix in EXCLUDE_SUFFIX:
+        return True
+    # 内核运行期锁/临时件：既是 .lock 后缀也是点开头，两种都要挡
+    if path.suffix in (".lock", ".pid") or path.name.endswith(".lock"):
         return True
     return any(part in EXCLUDE_DIRS for part in path.parts)
 

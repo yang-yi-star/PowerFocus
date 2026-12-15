@@ -63,7 +63,7 @@ def main():
             p = os.path.join(dirpath, fn)
             try:
                 enc = sniff(p)
-            except Exception as e:
+            except Exception:
                 enc = 'error'
             rows.append({
                 'path': os.path.relpath(p, ROOT),

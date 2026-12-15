@@ -69,7 +69,6 @@ def main():
         gc = rpc(p, {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
                      "params": {"name": "pf_gpu_contention",
                                 "arguments": {"window_min": 120}}})
-        res = gc.get("result", {})
         body = payload(gc)
         print("pf_gpu_contention ->", json.dumps(
             {k: body.get(k) for k in ("verdict", "reasons", "advice")},

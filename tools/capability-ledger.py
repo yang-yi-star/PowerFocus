@@ -114,7 +114,6 @@ def main() -> int:
     out.append("")
     out.append("| 模块 | 大小 | 函数数 | 是否被 dot-source |")
     out.append("|---|---|---|---|")
-    kernel_text = "\n".join(kl)
     WIRED = {
         "rollback.ps1": "是（127–128 行无条件）",
         "model-registry.ps1": "是（131–132 行无条件）",

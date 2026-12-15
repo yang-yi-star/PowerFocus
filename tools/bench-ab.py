@@ -7,6 +7,7 @@
 Ollama /api/generate 返回 eval_count / eval_duration(ns)，tok/s = eval_count / (eval_duration/1e9)。
 """
 import json
+import os
 import sys
 import time
 import urllib.request

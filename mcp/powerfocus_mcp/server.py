@@ -201,9 +201,49 @@ TOOLS: tuple[Tool, ...] = (
              "_timeout": {"type": "number", "description": "超时秒数，1~600，缺省 40"},
              **_CONFIRM_PROP,
          }, ("action",))),
+
+    # ---------- 模型生命周期 / 场景（语义化封装，避免 AI 用 pf_run_command 拼错参数） ----------
+    Tool("pf_model_load",
+         "加载本地模型并启动推理服务（llama.cpp router）。成功后 127.0.0.1:<port>/v1 可调用。"
+         "会占用显存/内存，加载大模型可能耗时数十秒。有副作用，必须确认。",
+         "POST", "/api/command", risk="write",
+         schema=_obj({
+             "model": {"type": "string",
+                       "description": "模型 preset 名，如 Qwen3-8B / Qwen3-14B / Heita；省略用默认"},
+             "port": {"type": "integer", "description": "推理服务端口，缺省 8081"},
+             "timeout_sec": {"type": "integer",
+                             "description": "内核等待模型就绪的秒数，缺省 180；显存小、模型大就给足"},
+             "_timeout": {"type": "number", "description": "本次调用超时秒数，缺省 300"},
+             **_CONFIRM_PROP,
+         })),
+    Tool("pf_model_unload", "停止推理服务并释放它占用的显存。有副作用，必须确认。",
+         "POST", "/api/command", risk="write",
+         schema=_obj({
+             "_timeout": {"type": "number", "description": "超时秒数，缺省 60"},
+             **_CONFIRM_PROP,
+         })),
+    Tool("pf_scene_apply",
+         "套用一个场景预设，一次性把电源计划、优先级策略等调到该场景的样子。"
+         "场景名先用 pf_scenes 查。有副作用，必须确认。",
+         "POST", "/api/command", risk="write",
+         schema=_obj({
+             "scene": {"type": "string", "description": "场景名，如 gaming / inference / relax"},
+             "_timeout": {"type": "number", "description": "超时秒数，缺省 90"},
+             **_CONFIRM_PROP,
+         }, ("scene",))),
 )
 
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
+
+# 这些工具一律直连内核总线：内核才是唯一能干的，应用层只是转发器，
+# 而转发器的动作白名单编译在 exe 里，改源码不重打包不生效。
+# 值不为空时用它覆盖 payload.action（工具名与动作名不同名的情况）。
+_DIRECT_ACTION = {
+    "pf_rules_control": "",          # action 由调用方传，不覆盖
+    "pf_model_load": "start_router",
+    "pf_model_unload": "stop_router",
+    "pf_scene_apply": "apply_scene",
+}
 
 # ---------------------------------------------------------------- 运行策略
 
@@ -265,7 +305,14 @@ class Runtime:
     # -- 一次性确认：绑定工具与参数摘要，用后即失效 --
     @staticmethod
     def args_digest(tool_name: str, args: dict) -> str:
-        raw = json.dumps({"tool": tool_name, "args": args},
+        """确认指纹：绑定"要做什么"，不绑定"等多久"。
+
+        下划线开头的是执行参数（_timeout / _mcp_confirm），不改变操作内容，
+        因此不计入指纹；否则调用方在确认时补个超时就会被判成"参数变了"。
+        实测踩过：pf_model_load 首次不传 _timeout、确认时传了，导致 nonce 不匹配。
+        """
+        body = {k: v for k, v in (args or {}).items() if not str(k).startswith("_")}
+        raw = json.dumps({"tool": tool_name, "args": body},
                          sort_keys=True, ensure_ascii=False, default=str)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
@@ -386,20 +433,27 @@ class Runtime:
             return data
 
     def command_direct(self, payload: dict, timeout: float = 60.0) -> dict:
-        """规则动作专用通道：直接写内核总线，绕过应用层白名单。
+        """直连内核总线，绕过应用层白名单。
 
-        规则引擎本身在内核里跑，应用层只是转发器；而转发器的动作白名单
-        是编译进 exe 的，改了源码不重新打包不生效。直连没有这个中间层。
+        规则引擎、模型 router、场景应用这些能力本身就在内核里跑，应用层只是
+        转发器；而转发器的动作白名单是编译进 exe 的，改了源码不重新打包不生效。
+        直连没有这个中间层。
+
+        失败时额外给一个 error 字段：AI 客户端只看 ok=false 不知道原因，
+        还得猜是哪个字段，统一放 error 里更好读。
         """
         d = self.direct()
         if d is None:
             raise RuntimeError(
-                "找不到本机内核目录（versions/）。规则控制必须有内核在运行，"
+                "找不到本机内核目录（versions/）。这条命令必须有内核在运行，"
                 "请启动 电脑算力调度中心 或设置 POWERFOCUS_ROOT。")
         cmd = {k: v for k, v in payload.items() if not k.startswith("_")}
         ok, text = d.call(cmd, timeout=timeout)
         self.last_channel = "direct"
-        return {"ok": bool(ok), "text": text, "channel": "direct"}
+        out = {"ok": bool(ok), "text": text, "channel": "direct"}
+        if not ok:
+            out["error"] = (text or "内核未返回原因").strip()[:800]
+        return out
 
     def direct(self):
         """懒解析直连内核；解析不到返回 None（说明没装内核或路径不对）。"""
@@ -782,11 +836,27 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
     payload = clean if t.http_method == "POST" else None
 
     try:
-        # 规则动作强制直连内核：规则引擎本身跑在内核里，应用层只是转发器，
-        # 而转发器的白名单是编译进 exe 的（改源码不重启不生效）。
+        # 规则/模型/场景一律直连内核：这些能力本身跑在内核里，应用层只是转发器，
+        # 而转发器的白名单是编译进 exe 的（改源码不重启/不重打包不生效）。
         # 实测：应用在跑时走 HTTP 会被 exe 内旧白名单拦成 400，直连不受影响。
-        if t.name == "pf_rules_control":
-            data = rt.command_direct(payload or {})
+        if t.name in _DIRECT_ACTION:
+            _p = dict(payload or {})
+            _act = _DIRECT_ACTION[t.name]
+            if _act:
+                _p["action"] = _act
+            if t.name == "pf_model_load":
+                # 内核默认只等 60s，8B 以上模型经常不够；给了就用调用方的
+                _p.setdefault("timeout_sec", 180)
+            _to = float(args.get("_timeout") or (300.0 if t.name == "pf_model_load" else 60.0))
+            data = rt.command_direct(_p, timeout=_to)
+            if t.name == "pf_model_load" and data.get("ok"):
+                # 内核只回"起来了"，不告诉调用方该连哪里。AI 不点界面，
+                # 拿不到地址就只能猜，猜错就是一次失败调用，所以这里补齐。
+                _pn = int(_p.get("port") or 8081)
+                data["endpoint"] = "http://127.0.0.1:%d/v1" % _pn
+                data["api_key_file"] = str(Path(rt.policy.root or ".") / ".model_key")
+                data["next"] = ("对话直接用 pf_chat(target=local)；"
+                                "raw HTTP 需带 Authorization: Bearer <api_key_file 内容>")
         else:
             data = rt.api(t.http_method, t.path, payload=payload, query=query or None)
         is_error = bool(data.get("__http_error__")) or (isinstance(data, dict) and data.get("ok") is False)

@@ -59,7 +59,8 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python mcp/powerfocus_mc
 `pf_bootstrap_check`、`pf_parse_command`、`pf_train_status`、`pf_rules_list`。
 
 写工具（`pf_run_command`、`pf_boost_model`、`pf_chat`、`pf_security_scan`、
-`pf_train_takeover`、`pf_rules_control`）与高危工具
+`pf_train_takeover`、`pf_rules_control`、`pf_model_load`、`pf_model_unload`、
+`pf_scene_apply`）与高危工具
 （`pf_install_component`）只有设置 `POWERFOCUS_MCP_ALLOW_WRITE=1`
 （安装类另需 `POWERFOCUS_MCP_ALLOW_INSTALL=1`）后才会出现在 `tools/list`。
 
@@ -101,11 +102,21 @@ commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.res
 | `pf_train_takeover` | 训练接管：`dry_run` 出计划 / `apply` 真生效 / `release` 按基线还原。直连模式用 `pid`，`handle` 只在应用内有效 |
 | `pf_rules_list` | 直读内核目录的 `rules.json` / `rules_state.json`：规则名、启用、触发次数、当前生效进程。**应用没开也能读**，两条通道结果一致 |
 | `pf_rules_control` | 规则引擎启停与重载：`start_rules` / `stop_rules`（会还原所有被改过的优先级）/ `apply_rules`（改完 rules.json 后重载） |
+| `pf_model_load` | 直连内核 `start_router`：加载指定模型并起推理服务。成功后返回 `endpoint` 与 `api_key_file`，调用方不用猜地址。内核默认只等 60s，本工具缺省给到 180s |
+| `pf_model_unload` | 直连内核 `stop_router`：停服务并释放显存 |
+| `pf_scene_apply` | 直连内核 `apply_scene`：一次性把电源计划/优先级调到该场景 |
+
+**注意**：`pf_model_*`、`pf_scene_apply`、`pf_rules_control` 走的是**直连内核**，
+即使桌面应用在跑也一样——这几个能力本身跑在内核里，应用层只是转发器，而转发器的
+动作白名单编译在 exe 里，改源码不重打包不生效。直连绕开这层中间商，行为更可预期。
 
 **直连模式下明确不可用**（会返回原因，不假装成功）：`pf_models`、`pf_router_status`、
 `pf_security_*`、`pf_audit_log`、`pf_bootstrap_check`、`pf_parse_command`、`pf_chat`、
 `pf_boost_model`、`pf_train_*` —— 这些依赖应用的后台采样、模型路由与扫描引擎。
 要用它们，启动桌面程序即可，MCP 会自动切回 HTTP。
+
+注：模型加载后 `127.0.0.1:<port>/v1/*` 需要 `Authorization: Bearer <.model_key 内容>`，
+不带会拿到 401 `Invalid API Key`——这是 llama.cpp router 自己的鉴权，不是 PowerFocus 加的。
 
 **安全边界**：直连必须读内核的 `.auth_token`。令牌只在 MCP 进程内用于本地文件校验，
 **不进入模型上下文、不写日志**；写工具仍要 `POWERFOCUS_MCP_ALLOW_WRITE=1` + 逐次 nonce。

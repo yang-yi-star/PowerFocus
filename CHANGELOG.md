@@ -17,6 +17,34 @@
 
 ## [Unreleased]
 
+### MCP：模型生命周期与场景的语义化工具（AI 不点界面即可加载/卸载模型）
+
+补齐"完全 MCP 形态"里最关键的缺口：此前 20 个工具能查状态、能调优先级、能管规则，
+但**没法让 AI 自己把模型加载起来**——只能人去点界面或敲 `pf load`。
+
+- 新增 `pf_model_load`（直连 `start_router`）：加载模型并起推理服务；成功后返回
+  `endpoint`、`api_key_file`、`next` 三个字段，调用方不用猜地址、不用猜鉴权方式。
+  内核默认只等 60s，本工具缺省给到 180s；MCP 侧调用超时缺省 300s。
+- 新增 `pf_model_unload`（`stop_router`）：停服务并释放显存。
+- 新增 `pf_scene_apply`（`apply_scene`）：把 `scene` 意图直接映射成内核动作，
+  不必再用 `pf_run_command` 手拼 `action="apply_scene"`。
+- 三个工具一律走 `Runtime.command_direct()`：这些能力本身在内核里跑，应用层只是
+  转发器，而转发器的动作白名单编译在 exe 里（改源码不重打包不生效）。直连绕开中间层。
+- `Runtime.command_direct()` 失败时补 `error` 字段，不再只给 `text` 让调用方自己翻。
+
+### 修复：确认 nonce 被 `_timeout` 误伤
+
+- `args_digest()` 改为排除下划线开头的执行参数。实测踩到的真问题：
+  `pf_model_load` 首次调用不带 `_timeout`、确认时带了，指纹变化导致
+  `nonce 与本次操作不匹配`，功能直接不可用。`_timeout` 只影响"等多久"，
+  不改变"做什么"，本就不该进指纹。
+
+### 实测数据（真实 stdio，真加载真推理）
+
+`tools/mcp_model_e2e.py` 八步闭环：`tools/list` 22 个工具 → 查状态 → 加载
+Qwen3-8B 到 18091（3.2s 返回）→ `/v1/models` 立即可列 → **真推理返回 token**
+→ 卸载 → 端口释放。全部 PASS。
+
 ### pf 规则向导：不用手编 JSON 也能加/删/启用规则
 
 - `pf rules add`：参数化建规则（`--process` / `--on-start` / `--cpu-gt` / `--action` /

@@ -1,11 +1,12 @@
 {
-  "mcp_version": "0.15.0",
-  "target_app_version": "0.15.0",
+  "mcp_version": "0.16.0",
+  "target_app_version": "0.16.0",
   "tested_app_versions": [
     "0.12.0",
     "0.13.0",
     "0.14.0",
-    "0.15.0"
+    "0.15.0",
+    "0.16.0"
   ],
   "protocol_versions": [
     "2026-07-28",

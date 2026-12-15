@@ -29,6 +29,7 @@ import secrets
 import sys
 import time
 import traceback
+from concurrent import futures as cf
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -907,6 +908,10 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
                 _p.setdefault("timeout_sec", 180)
             _to = float(args.get("_timeout") or (300.0 if t.name == "pf_model_load" else 60.0))
             data = rt.command_direct(_p, timeout=_to)
+            if t.name in ("pf_model_load", "pf_model_unload"):
+                # 模型的起停会让"哪些端口在服务"这个事实立刻改变，
+                # 缓存不清就会拿旧答案骗调用方。
+                _PROBE_CACHE.clear()
             if t.name == "pf_model_load" and data.get("ok"):
                 # 内核只回"起来了"，不告诉调用方该连哪里。AI 不点界面，
                 # 拿不到地址就只能猜，猜错就是一次失败调用，所以这里补齐。
@@ -1172,27 +1177,53 @@ def _read_model_key(root) -> str:
         return ""
 
 
+_PROBE_CACHE: dict = {}
+_PROBE_TTL = 15.0
+
+
 def _probe_model_servers(root, timeout: float = 2.5) -> list:
     """找出本机真正在服务模型的端口：必须带 key 还能列出模型才算数。
 
     为什么要探测而不是读配置：端口散在内核 LlamaPort（缺省 8080）、应用
     LLAMA_BASE（缺省 8080）、pf --port 三处，而 8080 这台机器上被 DeepSeek
     Harness 占着。AI 没法点界面改配置，只能按"谁能真的列出模型"来判断。
+
+    两个性能坑（实测代价 6 s，已被下面两招削掉）：
+      1. 顺序探测 5 个端口，8080 被别的服务占着时会一直等到超时；
+      2. 同一次 ensure 里探两遍（自己一次、_warm_model 里再一次）。
+    所以：并行探 + 命中结果短 TTL 缓存。只缓存"探到了"的结果——
+    没探到就说明可能刚起，不能拿缓存把它挡住。
     """
+    cache_key = str(root)
+    hit = _PROBE_CACHE.get(cache_key)
+    if hit and (time.time() - hit[0]) < _PROBE_TTL:
+        return hit[1]
     key = _read_model_key(root)
     hdr = {"Authorization": "Bearer " + key} if key else {}
-    found = []
-    for port in _LOCAL_CHAT_PORTS:
+
+    def _one(port):
         try:
             st, js, _ = _http_json("127.0.0.1", port, "GET", "/v1/models",
                                    headers=hdr, timeout=timeout)
         except OSError:
-            continue
+            return None
         if st != 200 or not isinstance(js, dict):
-            continue
-        ids = [m.get("id") for m in (js.get("data") or []) if isinstance(m, dict) and m.get("id")]
-        if ids:
-            found.append((port, ids))
+            return None
+        ids = [m.get("id") for m in (js.get("data") or [])
+               if isinstance(m, dict) and m.get("id")]
+        return (port, ids) if ids else None
+
+    ports = list(_LOCAL_CHAT_PORTS)
+    found = []
+    if not ports:
+        return found
+    with cf.ThreadPoolExecutor(max_workers=len(ports)) as ex:
+        for res in ex.map(_one, ports):
+            if res:
+                found.append(res)
+    found.sort(key=lambda x: ports.index(x[0]))
+    if found:
+        _PROBE_CACHE[cache_key] = (time.time(), found)
     return found
 
 
@@ -1638,6 +1669,66 @@ def _engine_status(root) -> dict:
     return {"present": False, "exe": str(p), "reason": "推理引擎文件不存在"}
 
 
+def _ps_exe() -> str:
+    """这台机器的 PATH 里没有 powershell/pwsh，必须挑一个绝对路径。"""
+    for p in (r"C:\Tools\PowerShell7\pwsh.EXE",
+              r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"):
+        if Path(p).exists():
+            return p
+    return "powershell"
+
+
+def _training_active() -> dict:
+    """本机现在有没有在训练。
+
+    这台机器上训练会独占 6~7 GB 显存，并且有人（训练侧的守护）会把
+    llama-server.exe 改名禁用给训练让路。判断"训练在不在跑"是决定
+    能不能自愈引擎、能不能起推理的前提。
+    """
+    try:
+        code, out = _run([_ps_exe(), "-NoProfile", "-Command",
+                          "Get-CimInstance Win32_Process -Filter \"Name='python.exe' or Name='cmd.exe'\" | "
+                          "Where-Object { $_.CommandLine -match 'train_offload|train_.*\\.py' } | "
+                          "Select-Object -First 1 ProcessId,CommandLine | ConvertTo-Json -Compress"],
+                         timeout=20)
+    except OSError:
+        return {"active": None, "reason": "查不到进程表"}
+    out = (out or "").strip()
+    if not out or out in ("null", "[]"):
+        return {"active": False}
+    try:
+        js = json.loads(out)
+    except ValueError:
+        return {"active": True, "raw": out[:200]}
+    if isinstance(js, list):
+        js = js[0] if js else {}
+    if not isinstance(js, dict) or not js.get("ProcessId"):
+        return {"active": False}
+    return {"active": True, "pid": js.get("ProcessId"),
+            "cmd": (js.get("CommandLine") or "")[:160]}
+
+
+def _repair_engine(root, eng: dict) -> dict:
+    """把被改名禁用的引擎改回本名。
+
+    只在"确认没有训练在跑"时由调用方触发：引擎被禁用是别人给训练让路的行为，
+    训练还在跑的时候去改回来，等于跟对方抢显存。
+    """
+    src = eng.get("disabled_as")
+    dst = eng.get("exe")
+    if not src or not dst:
+        return {"ok": False, "error": "没有可修复的禁用文件"}
+    srcp = Path(dst).parent / src
+    if not srcp.exists():
+        return {"ok": False, "error": "禁用文件已不在：%s" % srcp}
+    try:
+        srcp.rename(dst)
+    except OSError as e:
+        return {"ok": False, "error": "改名失败（可能被占用）：%s" % e}
+    _PROBE_CACHE.clear()
+    return {"ok": True, "renamed": src, "to": Path(dst).name}
+
+
 def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
     """幂等保证"服务在跑 + 模型已驻留"。
 
@@ -1683,8 +1774,34 @@ def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
 
     # 引擎不在就没必要往下走：先把真实原因讲清楚
     eng = _engine_status(root)
+    repaired = None
+    if not eng.get("present") and eng.get("disabled_as"):
+        # 被改名禁用 = 有人给训练让路。能不能自愈取决于训练此刻在不在跑：
+        #   repair_engine=true  → 强制改回来（调用方明确知道训练已停）
+        #   repair_engine=false → 一律不改
+        #   缺省（不传）        → 查进程表：没训练才自愈，训练在跑就老实等着
+        want = payload.get("repair_engine")
+        if isinstance(want, str):
+            want = want.strip().lower() not in ("0", "false", "no", "")
+        if want is None:
+            tr = _training_active()
+            allow = tr.get("active") is False
+            repair_reason = ("没有训练在跑，这条禁用是残留" if allow
+                             else "训练在跑（%s），不跟它抢显存" % tr.get("cmd", "")[:80]
+                             if tr.get("active") else "查不到训练状态，保守不动")
+        else:
+            allow = bool(want)
+            repair_reason = "调用方要求修复"
+        if allow:
+            repaired = _repair_engine(root, eng)
+            if repaired.get("ok"):
+                eng = _engine_status(root)
+            else:
+                repaired["reason"] = repair_reason
+        else:
+            repaired = {"ok": False, "skipped": True, "reason": repair_reason}
     if not eng.get("present"):
-        return {
+        out = {
             "ok": False,
             "error": "推理引擎不可用：%s" % eng.get("reason"),
             "engine": eng,
@@ -1693,6 +1810,11 @@ def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
             if eng.get("disabled_as") else
                       "检查 config/inference.local.json 的 llama_cpp.server_exe 是否指向真实存在的文件。",
         }
+        if repaired:
+            out["repair"] = repaired
+            if repaired.get("reason"):
+                out["advice"] = "引擎没恢复：%s。训练结束后再调一次本工具即可自动恢复。" % repaired["reason"]
+        return out
 
     # 没有任何在服务的模型：才真正拉起。
     # 但先把账算清：8GB 卡上同时跑训练和 8B 推理是不可能的（实测训练峰值 6.38G），
@@ -1709,7 +1831,7 @@ def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
             if n + 512 <= free:
                 fits.append({"model": nm, "need_mb": n})
         fits.sort(key=lambda x: x["need_mb"])
-        return {
+        bad = {
             "ok": False,
             "error": "显存不够：%s 约需 %d MB，当前只剩 %d MB（留 512 MB 余量仍不足）。"
                      "硬起会 OOM 或挤掉别的进程的显存，所以没有启动。"
@@ -1719,18 +1841,24 @@ def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
             "advice": "等占卡进程退出后再调用；或改用 fitting_models 里最小的那个。"
                       "要查是谁占着卡，调 pf_gpu_contention。",
         }
+        if repaired:
+            bad["repair"] = repaired
+        return bad
 
     port = int(want_port or 18090)
     _p = {"action": "start_router", "port": port, "timeout_sec": 180}
     if want_model:
         _p["model"] = want_model
     data = rt.command_direct(_p, timeout=240)
+    _PROBE_CACHE.pop(str(root), None)   # 刚起过服务：缓存里的"没有"必须立刻失效
     if not data.get("ok"):
         return {"ok": False, "error": data.get("error") or "内核没能启动 router",
                 "detail": data}
     out = {"ok": True, "already_running": False, "port": port,
            "endpoint": "http://127.0.0.1:%d/v1" % port,
            "api_key_file": str(Path(root) / ".model_key")}
+    if repaired:
+        out["repair"] = repaired
     if warm:
         _wr = _warm_model(root, port, want_model, timeout=float(payload.get("_timeout") or 300))
         out["resident"] = bool(_wr.get("resident"))

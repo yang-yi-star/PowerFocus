@@ -18,6 +18,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "product" / "v1.00" / "dist"
 SIDECARS = ("VERSION.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "SBOM.cdx.json")
+# 只带 exe 的包在干净机器上等于"能开但没用"：实测解压启动后 kernel_alive=false、
+# ready=false，因为内核（versions/<slot>）和 tools 都还在源码树里没跟着走。
+# 这里把内核、跨版本共享的 tools、示例配置一起打进去，陌生人解压即能用。
+BUNDLE_DIRS = ("tools",)
+EXCLUDE_SUFFIX = (".log", ".bak", ".pyc", ".tmp")
+EXCLUDE_NAMES = {".auth_token", "router.pid", "rules_state.json",
+                 "mem-guard.state.json"}
+EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".venv"}
 
 
 def sha256(path: Path) -> str:
@@ -26,6 +34,40 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _skip(path: Path) -> bool:
+    if path.name in EXCLUDE_NAMES or path.suffix in EXCLUDE_SUFFIX:
+        return True
+    return any(part in EXCLUDE_DIRS for part in path.parts)
+
+
+def bundle_files() -> list[tuple[Path, str]]:
+    """内核 + 共享 tools + 示例配置，返回 (源文件, 包内路径) 列表。"""
+    out: list[tuple[Path, str]] = []
+
+    cur = ROOT / "versions" / "current.json"
+    if not cur.is_file():
+        raise SystemExit("缺少 versions/current.json，无法确定要打包的内核版本")
+    slot = json.loads(cur.read_text(encoding="utf-8-sig"))["version"]
+    kernel = ROOT / "versions" / slot
+    if not kernel.is_dir():
+        raise SystemExit(f"内核目录不存在：{kernel}")
+    out.append((cur, "versions/current.json"))
+    for path in sorted(kernel.rglob("*")):
+        if path.is_file() and not _skip(path):
+            out.append((path, "versions/" + slot + "/" + path.relative_to(kernel).as_posix()))
+
+    for d in BUNDLE_DIRS:
+        base = ROOT / d
+        for path in sorted(base.rglob("*")):
+            if path.is_file() and not _skip(path):
+                out.append((path, d + "/" + path.relative_to(base).as_posix()))
+
+    example = ROOT / "config" / "inference.example.json"
+    if example.is_file():
+        out.append((example, "config/inference.example.json"))
+    return out
 
 
 def build(dist: Path = DIST) -> Path:
@@ -37,13 +79,15 @@ def build(dist: Path = DIST) -> Path:
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise SystemExit("缺少更新包组件：" + ", ".join(missing))
+    bundle = bundle_files()
     manifest = {
-        "schema": 1,
+        "schema": 2,
         "release": release,
         "platform": "win-x64",
         "application": "PowerFocus.exe",
         "application_sha256": sha256(exe),
         "sidecars": list(SIDECARS),
+        "bundle_files": len(bundle),
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
     }
     output = dist / f"PowerFocus-{release}-win-x64.zip"
@@ -58,6 +102,8 @@ def build(dist: Path = DIST) -> Path:
         for path in sorted(license_dir.rglob("*")):
             if path.is_file():
                 archive.write(path, "LICENSES/" + path.relative_to(license_dir).as_posix())
+        for src, arc in bundle:
+            archive.write(src, arc)
         archive.writestr("update-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     temp.replace(output)
     verify(output, release)
@@ -72,10 +118,17 @@ def verify(path: Path, release: str | None = None) -> None:
         required = {"update-manifest.json", "PowerFocus.exe", *SIDECARS}
         if not required.issubset(names):
             raise SystemExit("更新包缺少：" + ", ".join(sorted(required - names)))
+        # 干净机器上要能真跑起来，内核与 tools 必须在包里
+        if not any(n.startswith("versions/current.json") for n in names):
+            raise SystemExit("更新包缺少 versions/current.json（干净环境会 kernel_alive=false）")
+        if not any(n.startswith("versions/v") and n.endswith("MANIFEST.json") for n in names):
+            raise SystemExit("更新包缺少内核文件")
+        if not any(n.startswith("tools/model-router.ps1") for n in names):
+            raise SystemExit("更新包缺少 tools/model-router.ps1")
         manifest = json.loads(archive.read("update-manifest.json").decode("utf-8-sig"))
         version_data = json.loads(archive.read("VERSION.json").decode("utf-8-sig"))
         tag = release or manifest.get("release")
-        if manifest.get("schema") != 1 or manifest.get("release") != tag or version_data.get("release") != tag:
+        if manifest.get("schema") not in (1, 2) or manifest.get("release") != tag or version_data.get("release") != tag:
             raise SystemExit("更新包清单或 VERSION.json 版本不一致")
         if path.name != f"PowerFocus-{tag}-win-x64.zip":
             raise SystemExit("更新包文件名与版本不一致")

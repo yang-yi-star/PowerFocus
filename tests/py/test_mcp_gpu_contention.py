@@ -265,6 +265,9 @@ def test_ensure_explains_disabled_engine(monkeypatch):
         "present": False, "disabled_as": "llama-server.exe.disabled_by_train_20261216",
         "reason": "推理引擎被训练守护改名禁用"})
     monkeypatch.setattr(server, "_probe_model_servers", lambda root, timeout=2.5: [])
+    # 训练在跑：不许自愈，必须老实等着（自愈逻辑在 test_mcp_engine_repair 里验）
+    monkeypatch.setattr(server, "_training_active", lambda: {"active": True,
+                                                             "cmd": "train_offload.py"})
     rt = runtime()
     fake = FakeKernel()
     rt._direct = fake
@@ -273,5 +276,6 @@ def test_ensure_explains_disabled_engine(monkeypatch):
     nonce = server.execute_tool(1, t, {}, pol, rt)["result"]["confirm"]["nonce"]
     out = payload_of(server.execute_tool(1, t, {"_mcp_confirm": nonce}, pol, rt))
     assert out["ok"] is False
-    assert "改回本名即可恢复" in out["advice"]
+    assert out["repair"]["skipped"] is True
+    assert "训练" in out["advice"]
     assert fake.calls == [], "引擎都没有就不该去调内核"

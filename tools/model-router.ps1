@@ -41,7 +41,14 @@ param(
     [int]$MemoryMarginMb = 768,
     # 空闲多久自动卸载模型（秒）。-1 = 关闭。默认 600 秒，
     # 与 Ollama 的 idle 行为对齐：不打游戏时占着显存是纯浪费。
-    [int]$SleepIdleSec = 600
+    [int]$SleepIdleSec = 600,
+    # --- 投机解码（speculative decoding）---
+    # 小模型当 draft，大模型只做验证：带宽瓶颈的卡上这是少有的"真能提速"手段，
+    # 因为省的是大模型 forward 的次数，而不是算术量。
+    # build 12032 已把 --draft/--draft-max 废弃，改用 --spec-draft-model / --spec-draft-n-max。
+    [string]$DraftModel = '',
+    [int]$DraftNMax = 0,
+    [int]$DraftNgl = -1
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -365,6 +372,13 @@ function Start-Router {
     if ($MemoryMarginMb -gt 0) { $srvArgs += @('--models-memory-margin', "$MemoryMarginMb") }
     # 空闲自动卸载：不跑的时候不白占显存
     if ($SleepIdleSec -gt 0) { $srvArgs += @('--sleep-idle-seconds', "$SleepIdleSec") }
+    # 投机解码：draft 模型常驻在显存里，用它的 token 去"猜"大模型的输出
+    if ($DraftModel) {
+        if (-not (Test-Path -LiteralPath $DraftModel)) { throw "draft 模型不存在: $DraftModel" }
+        $srvArgs += @('--spec-draft-model', $DraftModel)
+        if ($DraftNMax -gt 0) { $srvArgs += @('--spec-draft-n-max', "$DraftNMax") }
+        if ($DraftNgl -ge 0) { $srvArgs += @('--spec-draft-ngl', "$DraftNgl") }
+    }
 
     $argLine = (($srvArgs | ForEach-Object { '"' + $_ + '"' }) -join ' ')
     $childPid = Invoke-WmiStart -CmdLine ('"' + $Exe + '" ' + $argLine)

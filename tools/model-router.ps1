@@ -335,6 +335,23 @@ function Start-Router {
     }
 
     if (-not (Test-Path -LiteralPath $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+
+    # llama-server 的 --log-file 每次启动都会重写文件：上一次实例为什么退出、什么时候
+    # 被驱逐，全被下一次 start 冲掉，等于把唯一的事后证据销毁。启动前先归档旧的。
+    if (Test-Path -LiteralPath $RouterLog) {
+        $archiveDir = Join-Path $LogDir 'router-archive'
+        if (-not (Test-Path -LiteralPath $archiveDir)) {
+            New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+        }
+        if ((Get-Item -LiteralPath $RouterLog).Length -gt 0) {
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+            $dst = Join-Path $archiveDir "router-$stamp-$Port.log"
+            try { Move-Item -LiteralPath $RouterLog -Destination $dst -Force } catch {}
+            Get-ChildItem -LiteralPath $archiveDir -Filter 'router-*.log' -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 |
+                ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force } catch {} }
+        }
+    }
     $srvArgs = @(
         '--models-preset', $usePreset,
         '--models-max', '1',

@@ -88,7 +88,7 @@ def test_tools_list_deterministic_with_cache_hints():
     names_b = [t["name"] for t in b["result"]["tools"]]
     assert names_a == names_b == sorted(names_a)
     # 默认只读 13 个：原 11 个（含 pf_security_scan_status）+ pf_train_status + pf_rules_list
-    assert len(names_a) == len(set(names_a)) == 13
+    assert len(names_a) == len(set(names_a)) == 14
     assert a["result"]["ttlMs"] == 60000
     assert a["result"]["cacheScope"] == "server"
 
@@ -325,3 +325,4 @@ def test_train_status_visible_under_any_policy():
     for pol in (_policy(), _policy(allow_write=True)):
         names = [t["name"] for t in _rpc("tools/list", policy=pol)["result"]["tools"]]
         assert "pf_train_status" in names
+

@@ -257,6 +257,29 @@ TOOLS: tuple[Tool, ...] = (
              "_timeout": {"type": "number", "description": "单轮超时秒数，缺省 240"},
              **_CONFIRM_PROP,
          })),
+    Tool("pf_gpu_contention",
+         "查本机 GPU 是否被别的进程/驱动复位污染：显存占用、CUDA 计算进程、"
+         "显卡驱动复位事件（nvlddmkm 153）、功耗与频率。"
+         "跑基准或排查「同配置吞吐差很多」之前先调它，避免拿脏数据做判断。只读。",
+         "GET", "/api/gpu-contention", risk="read",
+         schema=_obj({
+             "window_min": {"type": "integer",
+                            "description": "回看多少分钟内的驱动复位事件，缺省 120"},
+             "include_events": {"type": "boolean",
+                                "description": "是否查 Windows 事件日志（慢约 1~2s），缺省 true"},
+         }), query_keys=("window_min", "include_events")),
+    Tool("pf_model_ensure",
+         "幂等地保证「本地模型服务在跑 + 模型已驻留」，返回可直接用的 endpoint。"
+         "已就绪时立刻返回（不重复加载），没起来才拉起并预热。"
+         "适合每次会话开头调用一次，替代每次冷启动等十几秒。会启动进程，必须确认。",
+         "POST", "/api/model-ensure", risk="write",
+         schema=_obj({
+             "port": {"type": "integer", "description": "期望端口，缺省 18090"},
+             "model": {"type": "string", "description": "模型名，缺省 Qwen3-8B"},
+             "warm": {"type": "boolean", "description": "是否预热让权重真进显存，缺省 true"},
+             "_timeout": {"type": "number", "description": "超时秒数，缺省 300"},
+             **_CONFIRM_PROP,
+         })),
 )
 
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
@@ -870,6 +893,10 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
             data = _execute_local_chat(msg_id, payload or {}, rt.policy)
         elif t.name == "pf_bench":
             data = _execute_bench(msg_id, payload or {}, rt.policy)
+        elif t.name == "pf_gpu_contention":
+            data = _execute_contention(msg_id, query, rt.policy)
+        elif t.name == "pf_model_ensure":
+            data = _execute_model_ensure(msg_id, payload or {}, rt)
         elif t.name in _DIRECT_ACTION:
             _p = dict(payload or {})
             _act = _DIRECT_ACTION[t.name]
@@ -1376,6 +1403,344 @@ def _execute_bench(msg_id: Any, payload: dict, policy: Policy) -> dict:
                  "冷启动时间单独记在 cold_start_sec。suspect_reload=true 说明该轮"
                  "疑似模型被驱逐重载，不可当吞吐用。"),
     }
+
+
+# ---------------------------------------------------------------- GPU 争抢体检
+
+def _run(cmd: list, timeout: float = 15.0) -> tuple[int, str]:
+    """跑个外部命令并吞掉异常，返回 (returncode, stdout)。"""
+    import subprocess
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+        return p.returncode, (p.stdout or "").strip()
+    except Exception as e:                       # 命令不存在 / 超时都不该让工具崩
+        return -1, "%s: %s" % (type(e).__name__, e)
+
+
+def _gpu_stats() -> dict:
+    q = ("memory.used,memory.total,utilization.gpu,clocks.sm,temperature.gpu,"
+         "power.draw,enforced.power.limit")
+    rc, out = _run(["nvidia-smi", "--query-gpu=" + q, "--format=csv,noheader,nounits"], 12)
+    if rc != 0 or not out:
+        return {"error": out or "nvidia-smi 不可用"}
+    p = [x.strip() for x in out.splitlines()[0].split(",")]
+    try:
+        return {"vram_used_mb": int(p[0]), "vram_total_mb": int(p[1]),
+                "util_pct": int(p[2]), "sm_mhz": int(p[3]),
+                "temp_c": int(p[4]), "power_w": float(p[5]),
+                "power_limit_w": float(p[6])}
+    except (ValueError, IndexError):
+        return {"raw": out}
+
+
+def _cuda_apps() -> list:
+    """列出占着 CUDA 的进程。只认真正持有显存的，窗口类 [N/A] 的不算。"""
+    rc, out = _run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+                    "--format=csv,noheader,nounits"], 12)
+    if rc != 0:
+        return []
+    apps = []
+    for line in out.splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) < 3 or not parts[0].isdigit():
+            continue
+        mem = parts[2]
+        if mem in ("[N/A]", "N/A", ""):
+            continue                      # 只是挂了显示上下文，不占算力
+        try:
+            mem_mb = int(mem)
+        except ValueError:
+            continue
+        apps.append({"pid": int(parts[0]),
+                     "exe": parts[1].split("\\")[-1],
+                     "path": parts[1],
+                     "vram_mb": mem_mb})
+    return apps
+
+
+def _driver_resets(window_min: int) -> dict:
+    """读 Windows 系统日志里的 nvlddmkm Event 153（显卡驱动复位）。
+
+    AI 看不到事件查看器，但"驱动刚复位过"恰恰是本地推理数字不可信的头号原因，
+    所以把它做成可读信号。
+    """
+    ps = (
+        "$t=(Get-Date).AddMinutes(-%d); "
+        "Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='nvlddmkm';"
+        "StartTime=$t} -ErrorAction SilentlyContinue | "
+        "Select-Object -First 20 | ForEach-Object { "
+        "'{0}|{1}' -f $_.TimeCreated.ToString('HH:mm:ss'), $_.Id }"
+    ) % int(window_min)
+    rc, out = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], 25)
+    if rc != 0:
+        return {"available": False, "error": out[:200]}
+    items = [{"time": x.split("|")[0], "id": x.split("|")[1]}
+             for x in out.splitlines() if "|" in x]
+    return {"available": True, "count": len(items), "events": items[:10],
+            "window_min": int(window_min)}
+
+
+def _execute_contention(msg_id: Any, args: dict, policy: Policy) -> dict:
+    """GPU 争抢体检：回答"现在这口气氛能不能信"。"""
+    try:
+        window = int(args.get("window_min") or 120)
+    except (TypeError, ValueError):
+        window = 120
+    inc_events = args.get("include_events")
+    if isinstance(inc_events, str):
+        inc_events = inc_events.strip().lower() not in ("0", "false", "no", "")
+
+    stats = _gpu_stats()
+    apps = _cuda_apps()
+    events = _driver_resets(window) if inc_events is not False else {"available": False,
+                                                                    "skipped": True}
+
+    reasons = []
+    if apps:
+        reasons.append("有 %d 个进程正占着显存（%s）" % (
+            len(apps), ", ".join("%s(%dMB)" % (a["exe"], a["vram_mb"]) for a in apps[:4])))
+    if isinstance(events, dict) and events.get("count"):
+        reasons.append("最近 %d 分钟内有 %d 次显卡驱动复位（nvlddmkm 153）"
+                       % (window, events["count"]))
+    if isinstance(stats, dict) and stats.get("vram_total_mb"):
+        free = stats["vram_total_mb"] - stats.get("vram_used_mb", 0)
+        if free < 800:
+            reasons.append("空闲显存只剩 %d MB，模型随时可能被驱逐" % free)
+
+    verdict = "clean" if not reasons else (
+        "driver_reset" if isinstance(events, dict) and events.get("count") else "contended")
+    advice = {
+        "clean": "当前没有别的 CUDA 进程占卡，基准数据可信。",
+        "contended": "有别的进程在占显存，此时测的吞吐不是这台机器的上限；"
+                     "要对比参数请先让它们退出，或用 pf_bench 记录并标注。",
+        "driver_reset": "刚发生过显卡驱动复位，进程可能已被强制重建；"
+                        "先重跑 pf_model_ensure 确认服务还活着，再采信任何吞吐数字。",
+    }[verdict]
+
+    return {
+        "ok": True,
+        "verdict": verdict,
+        "reasons": reasons,
+        "advice": advice,
+        "gpu": stats,
+        "cuda_apps": apps,
+        "driver_resets": events,
+        "note": "判定只覆盖可观测信号：显存占用、CUDA 计算进程、驱动复位事件。"
+                "CPU 侧抢电（Dynamic Boost 压低 GPU 功耗上限）也会让吞吐掉 30%，"
+                "那属于 pf_processes 与规则引擎的范围。",
+    }
+
+
+# ---------------------------------------------------------------- 模型常驻
+
+def _preset_sections(root) -> dict:
+    """读出 preset 里所有 [模型名] → gguf 路径。多来源合并，后者不覆盖前者。"""
+    root_p = Path(root)
+    files = list(root_p.glob("versions/*/models-preset.ini"))
+    for name in ("models-preset.local.ini", "models-preset.ini"):
+        p = root_p / name
+        if p.exists():
+            files.append(p)
+    out: dict[str, str] = {}
+    for p in files:
+        try:
+            section = None
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                s = line.strip()
+                if s.startswith("[") and s.endswith("]"):
+                    section = s[1:-1].strip()
+                    continue
+                if not section or section.startswith("*"):
+                    continue
+                if s.lower().startswith("model") and "=" in s:
+                    out.setdefault(section, s.split("=", 1)[1].strip())
+        except OSError:
+            continue
+    return out
+
+
+def _preset_model_path(root, model: str | None) -> str | None:
+    """从内核的 models-preset.ini 里找出某个模型对应的 gguf 路径。
+
+    只为算显存预算服务：不知道文件多大就没法判断"塞不塞得下"。
+    """
+    if model:
+        return _preset_sections(root).get(model)
+    secs = _preset_sections(root)
+    return next(iter(secs.values()), None)
+
+
+def _vram_free_mb() -> int | None:
+    q = "memory.free"
+    rc, out = _run([r"C:\Windows\System32\nvidia-smi.exe",
+                    "--query-gpu=" + q, "--format=csv,noheader,nounits"], 12)
+    if rc != 0:                                   # 非标准安装位置时退回 PATH
+        rc, out = _run(["nvidia-smi", "--query-gpu=" + q,
+                        "--format=csv,noheader,nounits"], 12)
+    try:
+        return int(out.splitlines()[0].strip())
+    except (IndexError, ValueError):
+        return None
+
+
+def _file_mb(path) -> float | None:
+    """文件大小的 MB 数；拿不到就返回 None（不抛，让调用方决定怎么降级）。"""
+    try:
+        return Path(path).stat().st_size / 1048576
+    except OSError:
+        return None
+
+
+def _vram_need_mb(root, model: str | None, ctx: int = 8192) -> tuple[int | None, str]:
+    """估算加载该模型需要的显存：权重 + 计算缓冲 + KV cache。
+
+    系数偏保守（权重×1.12 + 320MB 缓冲），宁可高估——低估的代价是
+    起一半 OOM，比"明确说放不下"糟得多。
+    """
+    path = _preset_model_path(root, model)
+    if not path:
+        return None, "preset 里找不到模型 %s 的文件路径" % (model or "(未指定)")
+    size_mb = _file_mb(path)
+    if size_mb is None:
+        return None, "模型文件不可读：%s" % path
+    kv = 220 * max(1, int(ctx) // 8192)
+    return int(size_mb * 1.12) + 320 + kv, path
+
+
+def _engine_status(root) -> dict:
+    """推理引擎到底在不在。
+
+    本机出现过"引擎被训练守护改名成 *.disabled_by_train_*"的情况，
+    这时 start_router 只会吐一句"未找到 llama-server.exe"，
+    对调用方毫无信息量。这里提前把真实原因找出来。
+    """
+    exe = None
+    try:
+        cfg = json.loads((Path(root) / "config" / "inference.local.json")
+                         .read_text(encoding="utf-8"))
+        exe = (cfg.get("llama_cpp") or {}).get("server_exe")
+    except (OSError, ValueError):
+        pass
+    if not exe:
+        return {"present": False, "reason": "配置里没有 server_exe"}
+    p = Path(exe)
+    if p.exists():
+        return {"present": True, "exe": str(p), "size": p.stat().st_size}
+    hit = None
+    try:
+        hit = next(iter(sorted(p.parent.glob(p.name + ".disabled_by_train*"))), None)
+    except OSError:
+        pass
+    if hit:
+        return {"present": False, "exe": str(p), "disabled_as": hit.name,
+                "reason": "推理引擎被训练守护改名禁用（%s），正在给训练让显存" % hit.name}
+    return {"present": False, "exe": str(p), "reason": "推理引擎文件不存在"}
+
+
+def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
+    """幂等保证"服务在跑 + 模型已驻留"。
+
+    和 pf_model_load 的区别：那个是"启动"，每次调都要等冷启动；
+    这个先探测——已经在服务就直接返回，AI 每次会话开头调一次就够，
+    不该为"确认能用"再付一次 12 秒。
+    """
+    policy = rt.policy
+    root = direct_bus.resolve_root(policy.root) or policy.root or "."
+    want_port = payload.get("port")
+    want_model = payload.get("model")
+    warm = payload.get("warm")
+    if isinstance(warm, str):
+        warm = warm.strip().lower() not in ("0", "false", "no", "")
+    warm = True if warm is None else bool(warm)
+    t0 = time.time()
+
+    cands = _probe_model_servers(root)
+    if want_port:
+        hit = [c for c in cands if c[0] == int(want_port)]
+        if hit:
+            cands = hit
+        elif cands:
+            return {"ok": False,
+                    "error": "指定端口 %s 没有模型服务，但本机在服务的是 %s。"
+                             "不静默换端口：请显式指定或去掉 port。" % (
+                                 want_port, [c[0] for c in cands])}
+    if cands:
+        port, ids = cands[0]
+        model = want_model if (want_model and want_model in ids) else ids[0]
+        data = {"ok": True, "already_running": True, "resident": True,
+                "port": port, "model": model, "models": ids,
+                "endpoint": "http://127.0.0.1:%d/v1" % port,
+                "api_key_file": str(Path(root) / ".model_key"),
+                "took_sec": round(time.time() - t0, 2)}
+        if warm:
+            _wr = _warm_model(root, port, model, timeout=60)
+            data["warm_ok"] = bool(_wr.get("resident"))
+            if _wr.get("error"):
+                data["warm_error"] = _wr["error"]
+        data["next"] = "直接 pf_chat(target=local) 或多轮 pf_bench 量吞吐。"
+        return data
+
+    # 引擎不在就没必要往下走：先把真实原因讲清楚
+    eng = _engine_status(root)
+    if not eng.get("present"):
+        return {
+            "ok": False,
+            "error": "推理引擎不可用：%s" % eng.get("reason"),
+            "engine": eng,
+            "advice": ("这是保训练的行为，不是故障。等训练跑完（或你决定让推理优先）后，"
+                       "把 %s 改回本名即可恢复，不需要重装。" % eng.get("disabled_as"))
+            if eng.get("disabled_as") else
+                      "检查 config/inference.local.json 的 llama_cpp.server_exe 是否指向真实存在的文件。",
+        }
+
+    # 没有任何在服务的模型：才真正拉起。
+    # 但先把账算清：8GB 卡上同时跑训练和 8B 推理是不可能的（实测训练峰值 6.38G），
+    # 硬起只会 OOM 或把对方的显存挤掉，所以不够就明确拒绝并给替代路径。
+    free = _vram_free_mb()
+    need, mpath = _vram_need_mb(root, want_model)
+    if free is not None and need is not None and free < need + 512:
+        fits = []
+        for nm, pth in _preset_sections(root).items():
+            sz = _file_mb(pth)
+            if sz is None:
+                continue
+            n = int(sz * 1.12) + 320
+            if n + 512 <= free:
+                fits.append({"model": nm, "need_mb": n})
+        fits.sort(key=lambda x: x["need_mb"])
+        return {
+            "ok": False,
+            "error": "显存不够：%s 约需 %d MB，当前只剩 %d MB（留 512 MB 余量仍不足）。"
+                     "硬起会 OOM 或挤掉别的进程的显存，所以没有启动。"
+                     % (want_model or Path(mpath).name, need, free),
+            "free_mb": free, "need_mb": need, "model_file": mpath,
+            "fitting_models": fits[:5],
+            "advice": "等占卡进程退出后再调用；或改用 fitting_models 里最小的那个。"
+                      "要查是谁占着卡，调 pf_gpu_contention。",
+        }
+
+    port = int(want_port or 18090)
+    _p = {"action": "start_router", "port": port, "timeout_sec": 180}
+    if want_model:
+        _p["model"] = want_model
+    data = rt.command_direct(_p, timeout=240)
+    if not data.get("ok"):
+        return {"ok": False, "error": data.get("error") or "内核没能启动 router",
+                "detail": data}
+    out = {"ok": True, "already_running": False, "port": port,
+           "endpoint": "http://127.0.0.1:%d/v1" % port,
+           "api_key_file": str(Path(root) / ".model_key")}
+    if warm:
+        _wr = _warm_model(root, port, want_model, timeout=float(payload.get("_timeout") or 300))
+        out["resident"] = bool(_wr.get("resident"))
+        if "warmup_sec" in _wr:
+            out["warmup_sec"] = _wr["warmup_sec"]
+        if _wr.get("error"):
+            out["warmup_error"] = _wr["error"]
+    out["took_sec"] = round(time.time() - t0, 2)
+    out["next"] = "直接 pf_chat(target=local)；raw HTTP 需带 Authorization: Bearer <api_key_file 内容>"
+    return out
 
 
 def _execute_rules_list(msg_id: Any, args: dict, policy: Policy, rt: Runtime) -> dict:

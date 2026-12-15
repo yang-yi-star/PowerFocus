@@ -15,6 +15,18 @@ def rpc(proc, obj):
     return json.loads(line) if line.strip() else None
 
 
+def payload(res):
+    """工具结果有两种形态：structuredContent，或 content[0].text 里的 JSON。"""
+    r = res.get("result", {}) if isinstance(res, dict) else {}
+    sc = r.get("structuredContent")
+    if isinstance(sc, dict) and sc:
+        return sc
+    try:
+        return json.loads(r["content"][0]["text"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return r
+
+
 def main():
     env = {
         "POWERFOCUS_ROOT": r"E:\PowerFocus",
@@ -52,6 +64,33 @@ def main():
         pr = rpc(p, {"jsonrpc": "2.0", "id": 6, "method": "tools/call",
                      "params": {"name": "pf_processes", "arguments": {"q": ""}}})
         print("pf_processes ->", json.dumps(pr.get("result", {}), ensure_ascii=False)[:200])
+
+        # 新增：GPU 争抢裁决（真查 nvidia-smi + 事件日志）
+        gc = rpc(p, {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                     "params": {"name": "pf_gpu_contention",
+                                "arguments": {"window_min": 120}}})
+        res = gc.get("result", {})
+        body = payload(gc)
+        print("pf_gpu_contention ->", json.dumps(
+            {k: body.get(k) for k in ("verdict", "reasons", "advice")},
+            ensure_ascii=False)[:400])
+
+        # 新增：模型常驻（两次调用：先拿 nonce，再确认）
+        me = rpc(p, {"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                     "params": {"name": "pf_model_ensure", "arguments": {}}})
+        nonce = ((me.get("result") or {}).get("confirm") or {}).get("nonce")
+        if not nonce:
+            print("pf_model_ensure -> 未拿到 nonce:", json.dumps(me.get("result", {}),
+                                                              ensure_ascii=False)[:300])
+        else:
+            me2 = rpc(p, {"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                          "params": {"name": "pf_model_ensure",
+                                     "arguments": {"_mcp_confirm": nonce}}})
+            b2 = payload(me2)
+            print("pf_model_ensure ->", json.dumps(
+                {k: b2.get(k) for k in ("ok", "already_running", "free_mb",
+                                        "need_mb", "fitting_models", "error", "advice")},
+                ensure_ascii=False)[:600])
     finally:
         p.terminate()
         err = p.stderr.read()

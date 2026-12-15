@@ -1535,9 +1535,18 @@ def _execute_contention(msg_id: Any, args: dict, policy: Policy) -> dict:
         reasons.append("最近 %d 分钟内有 %d 次显卡驱动复位（nvlddmkm 153）"
                        % (window, events["count"]))
     if isinstance(stats, dict) and stats.get("vram_total_mb"):
-        free = stats["vram_total_mb"] - stats.get("vram_used_mb", 0)
-        if free < 800:
-            reasons.append("空闲显存只剩 %d MB，模型随时可能被驱逐" % free)
+        total = stats["vram_total_mb"]
+        used = stats.get("vram_used_mb", 0) or 0
+        free = total - used
+        # 绝对阈值 800 MB 对 8 GB 卡太松：实测只剩 933 MB 时还报 clean，
+        # 而那时任何 4B 以上的模型都起不来。按 15% 相对阈值兜住这种"看起来还有"。
+        if free < max(800, int(total * 0.15)):
+            reasons.append("空闲显存只剩 %d MB（总 %d MB），模型随时可能被驱逐" % (free, total))
+        if not apps and used > 2048:
+            # compute-apps 有时拿不到明细（别的会话提交、驱动统计口径不同），
+            # 这时候显存却在实实在在被占着，不能因为列表是空的就判 clean。
+            reasons.append("显存已用 %d MB，但 CUDA 进程明细拿不到（可能是其他会话提交的占用）"
+                           % used)
 
     verdict = "clean" if not reasons else (
         "driver_reset" if isinstance(events, dict) and events.get("count") else "contended")

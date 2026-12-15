@@ -47,7 +47,9 @@ def test_contention_is_registered_readonly():
     assert "window_min" in t.schema["properties"]
 
 
-def test_contention_clean_when_nothing_else_on_gpu(monkeypatch):
+def test_contention_unaccounted_vram_is_not_clean(monkeypatch):
+    # 显存被占 6.6G 但 compute-apps 列表空：可能是别的会话提交的占用，
+    # 这种"看起来没人用"必须判 contended，否则基准会被误信。
     monkeypatch.setattr(server, "_gpu_stats", lambda: {
         "vram_used_mb": 6600, "vram_total_mb": 8151, "util_pct": 3,
         "sm_mhz": 210, "temp_c": 45, "power_w": 12.0, "power_limit_w": 99.0})
@@ -56,8 +58,35 @@ def test_contention_clean_when_nothing_else_on_gpu(monkeypatch):
                                                             "events": [], "window_min": m})
     out = payload_of(server.execute_tool(1, server.TOOL_BY_NAME["pf_gpu_contention"],
                                         {}, server.Policy(root=str(ROOT)), runtime()))
+    assert out["verdict"] == "contended"
+    assert any("明细拿不到" in r for r in out["reasons"])
+
+
+def test_contention_truly_idle_gpu_is_clean(monkeypatch):
+    monkeypatch.setattr(server, "_gpu_stats", lambda: {
+        "vram_used_mb": 320, "vram_total_mb": 8151, "util_pct": 0,
+        "sm_mhz": 210, "temp_c": 41, "power_w": 9.0, "power_limit_w": 99.0})
+    monkeypatch.setattr(server, "_cuda_apps", lambda: [])
+    monkeypatch.setattr(server, "_driver_resets", lambda m: {"available": True, "count": 0,
+                                                            "events": [], "window_min": m})
+    out = payload_of(server.execute_tool(1, server.TOOL_BY_NAME["pf_gpu_contention"],
+                                        {}, server.Policy(root=str(ROOT)), runtime()))
     assert out["verdict"] == "clean"
     assert out["reasons"] == []
+
+
+def test_contention_low_free_ratio_flags(monkeypatch):
+    # 8G 卡只剩 ~700MB（8.6%）：绝对值和比例都低，必须报
+    monkeypatch.setattr(server, "_gpu_stats", lambda: {
+        "vram_used_mb": 7450, "vram_total_mb": 8151})
+    monkeypatch.setattr(server, "_cuda_apps", lambda: [
+        {"pid": 1, "exe": "python.exe", "path": "D:\\x\\python.exe", "vram_mb": 7000}])
+    monkeypatch.setattr(server, "_driver_resets", lambda m: {"available": False,
+                                                            "skipped": True})
+    out = payload_of(server.execute_tool(1, server.TOOL_BY_NAME["pf_gpu_contention"],
+                                        {}, server.Policy(root=str(ROOT)), runtime()))
+    assert out["verdict"] == "contended"
+    assert any("空闲显存只剩" in r for r in out["reasons"])
 
 
 def test_contention_flags_other_cuda_app(monkeypatch):

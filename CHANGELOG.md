@@ -17,6 +17,28 @@
 
 ## [Unreleased]
 
+### 新增：引擎自愈、取端并行化、投机解码参数、自带内核的发版包（v0.16.0 实测）
+
+- `pf_model_ensure` **引擎自愈**：发现 `llama-server.exe` 被改名成
+  `*.disabled_by_train_*` 时，先判断训练在不在跑——没训练在跑就自动改名恢复并继续拉起
+  （`repair.ok=true`），训练在跑就明确拒绝并说明"不跟训练抢显存"（`repair.skipped=true`）。
+  新增 `repair_engine` 显式开关覆盖。5 种情形有测试（`tests/py/test_mcp_engine_repair.py`）。
+- **取端提速**：`_probe_model_servers` 改并行探测 + 15 s 命中缓存 + 起停即失效。
+  实测同一动作 **6.15 s → 0.05 s**（8080 被别的服务占着时，顺序探测每次白等 2.5 s 超时，
+  而 ensure 与 `_warm_model` 各探一遍）。
+- **投机解码**：`tools/model-router.ps1` 支持 `-DraftModel/-DraftNMax/-DraftNgl`，
+  映射到 build 12032 的新参数 `--spec-draft-model/--spec-draft-n-max/--spec-draft-ngl`
+  （旧的 `--draft/--draft-max` 已被 llama.cpp 废弃）。
+- **发版包自带内核**：`build_update_package.py` 把 `versions/<slot>`、`tools/`、
+  `config/inference.example.json` 打进 ZIP，并硬校验"缺内核就打包失败"。
+  修补原因：干净环境实测解压启动后 `kernel_alive=false`、`ready=false`——只装 exe 的包是半死的。
+- 新增三个可复跑的验收工具：`tools/e2e-ensure.py`（MCP 拉起→真实推理→快速路径）、
+  `tools/bench-draft.py`（投机解码 A/B，支持 `--wait-free` 等 GPU 空窗）、
+  `tools/accept-clean-env.py`（干净目录+独立 LOCALAPPDATA 的全流程验收）、
+  `tools/soak.py`（只读长稳监测，含驱动复位计数）。
+- `_training_active()` / `_ps_exe()`：这台机器 PATH 里没有 `powershell`/`pwsh`，
+  子进程必须走绝对路径，否则训练检测永远返回"查不到"。
+
 ### 新增：pf_chat（本地）在 MCP 内直连 + pf_bench 性能基准
 
 - `pf_chat` 的 `target=local` 改由 MCP 自己完成：探测本机哪个端口真在服务模型

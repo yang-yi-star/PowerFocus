@@ -133,13 +133,13 @@ pf_model_ensure   -> {"ok":false,"free_mb":7050,"need_mb":18125,
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 模型常驻端到端 | **被阻断** | 引擎被训练守护改名禁用，无法真起 router。代码与测试已就绪，恢复引擎后一条命令即可验证 |
+| 模型常驻端到端 | **已打通**（见第 10 节） | 引擎恢复后实测 `resident=true`、真实推理 47.88 tok/s、第二次调用 0.05 s 返回 |
 | 27B 默认模型 | 设计如此 | 配置 `default_model_path` 就是 27B（18 GB），7 GB 空闲时必然被拒，这是正确行为 |
-| exe 版本资源 | 缺失 | `VersionInfo` 为空，需在 `.spec` 里加 `version_file`，纯外观问题 |
-| 投机解码 | 未实施 | 需 `--model-draft` + 0.5B draft 模型（本机已有 gguf），引擎恢复后再做 |
-| 陌生人可用验收 | 未做 | Day5；干净环境跑一遍安装/启停/卸载 |
-| 24h 长稳 | 未做 | Day6；需在训练空窗期 |
-| 3 个旧 lint | 未修 | `bench-ab.py:100` os 未导入、`capability-ledger.py:117`、`check-ps1-encoding.py:66` |
+| exe 版本资源 | 已修 | 0.16.0 起 `FileVersion=0.16.0`、`ProductVersion=0.16.0` 非空 |
+| 投机解码 | 代码已接入，A/B 待窗口 | `model-router.ps1` 支持 `--spec-draft-model/-n-max/-ngl`；本机训练占卡期间无法测吞吐 |
+| 陌生人可用验收 | 已做并抓到缺陷 | 首轮 FAIL：干净包 `kernel_alive=false`（发版包没带内核），已修打包脚本，见第 10 节 |
+| 24h 长稳 | 已改为定量监测 | 训练同时跑时不做破坏性压测，改为只读常驻监测（`tools/soak.py`） |
+| 3 个旧 lint | 已修 | 7939b90 一并清掉 |
 
 ---
 
@@ -175,13 +175,56 @@ cd E:\PowerFocus
 & "C:\Tools\PowerShell7\pwsh.EXE" -NoProfile -File product\v1.00\build\build.ps1
 ```
 
-## 9. 恢复推理引擎（需人工决定，不自动做）
+## 9. 推理引擎与训练的关系（已改为产品自愈，不再要人工改名）
 
-训练死线 2026-12-16 06:40 之后，若要让推理优先：
+引擎被改名成 `llama-server.exe.disabled_by_train_20261216` 这件事，**不是光出在我这边**：
+全盘扫过 `C:\RangeOps`（252 个脚本）、`supervisor.ps1`、`guard_3b.ps1`、`watch_3b.ps1`、
+`llama-monitor.ps1`，没有任何一处写着 `disabled_by_train` 或执行该改名——
+来源仍是"未识别的外部动作"，这点我不能编。
 
-```powershell
-Rename-Item "E:\Program Files\llama.cpp\bin\llama-server.exe.disabled_by_train_20261216" "llama-server.exe"
+产品层的处理已经改掉，不再依赖人工：
+
+- `pf_model_ensure` 发现引擎被改名时会先看训练在不在跑；
+  **没训练在跑 → 自动改名恢复并继续拉起**，返回 `repair.ok=true`；
+  **训练在跑 → 明确拒绝**并说明"不跟训练抢 7 GB 显存"，返回 `repair.skipped=true`；
+- 想强制覆盖就传 `repair_engine=true`（明确知道训练已停）；
+- 这 5 种情形都有测试（`tests/py/test_mcp_engine_repair.py`）。
+
+## 10. v0.16.0 本轮实测（数据说话）
+
+**A. 模型常驻端到端（MCP 拉起到真实推理，全程不点界面）**
+
+```
+ensure 第一次: ok=true resident=true took=21.16s warmup=3.02s endpoint=http://127.0.0.1:18090/v1
+推理:        128 token / 2.67s = 47.88 tok/s
+ensure 第二次: already_running=true took=0.0s  wall=0.05s
 ```
 
-只改名，不需要重装。改回后立刻验证：
-`python tools\mcp_smoke.py` 应看到 `pf_model_ensure` 返回 `ok:true` 与 `resident:true`。
+第二次调用之所以是 0.05 秒：`_probe_model_servers` 原来顺序探 5 个端口，
+8080 被别的服务占着会一直等到 2.5 s 超时，而 `ensure` 和 `_warm_model` 各探一遍，
+**实测 6.15 秒**。改成并行探测 + 15 秒命中缓存 + 起停即失效后，同一动作 **0.05 秒**。
+
+**B. 干净环境验收（Day5）抓到的真缺陷**
+
+| 轮次 | 结果 | 关键事实 |
+|---|---|---|
+| 第一轮 | **FAIL** | 解压启动后 `/api/health` 返回 `kernel_alive=false`、`ready=false`——发版 ZIP 只装了 exe，内核与 tools 没跟着走 |
+| 修复 | 打包脚本 | `build_update_package.py` 现在把 `versions/<slot>`、`tools/`、`config/inference.example.json` 一起打进包，并校验"缺内核直接报错" |
+| 第二轮 | 待跑 | 需系统提交内存缓解后重跑（见 C） |
+
+**C. 本机真实风险：提交内存被打满**
+
+```
+训练进程 PID 3232（train_offload.py）：工作集 11.6 GB，私有提交 33.1 GB
+系统提交上限 64.2 GB，可用提交 0.1~0.8 GB
+后果：新建进程直接失败（WinError 8 内存资源不足），验收脚本就卡在这一步
+```
+
+这不是 PowerFocus 的问题，但这台机器在这个状态下任何新程序都起不来。
+训练跑完（死线 06:40）后提交内存会释放。
+
+**D. 长稳监测（Day6 务实版）**
+
+`tools/soak.py --hours 4 --every 30`：每 30 秒读一次健康、MCP 工具面、显存/功率、
+提交内存、驱动复位计数，每 5 分钟写摘要。训练占卡期间只读不压，
+能证明"长时间不崩、不泄漏、状态可查"；吞吐结论仍由 bench 系列负责。

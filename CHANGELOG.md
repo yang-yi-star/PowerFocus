@@ -17,6 +17,36 @@
 
 ## [Unreleased]
 
+### 实测结论：投机解码在 8 GB 卡上是负收益（2026-12-16 02:31）
+
+拿同族 draft（Qwen3-0.6B-Q8_0，610 MB）配 Qwen3-8B-Q4_K_M，5 轮取中位：
+
+| 变体 | 中位 tok/s | draft 接受率 |
+|---|---|---|
+| draft 关 | 45.38 | — |
+| draft 开 | 21.90 | 22.9%（164/715） |
+
+**净变化 −51.7%**，所以 `-DraftModel` 保持默认关闭，只在显存 ≥12 GB 或接受率实测
+>45% 的场合再试。另外记一条踩坑：只给 `--spec-draft-model` 不生效，build 12032 必须
+同时给 `--spec-type draft-simple`；跨族 draft（Qwen2.5 配 Qwen3）会被直接拒绝
+（`the target and draft vocab are not compatible`）。
+
+### 修复：干净环境验收连过四轮才 PASS 的四个真因（Day5，2026-12-16 02:42 PASS）
+
+1. **发版包只装 exe 不装内核** → 解压后 `kernel_alive:false`。已在 `build_update_package.py`
+   里带上 `versions/current.json` + `versions/<slot>/**` + `tools/**`，`verify()` 里硬断言。
+2. **全机单实例锁** → 验收和已装实例互斥，"已有实例在运行，退出"。互斥体名加
+   `POWERFOCUS_INSTANCE_ID` 命名空间（默认行为不变）。
+3. **`taskkill` 不在 PATH** → 验收脚本里的"杀进程"三轮全是空转，报"剩余进程 2、端口仍响应"。
+   本机 PATH 被裁到连 `C:\Windows\System32` 都没有，`powershell`/`pwsh`/`nvidia-smi`/`taskkill`
+   全部必须写绝对路径。
+4. **健康接口先于内核就绪返回** → 4.6 s 拿到 `app=ok` 但 `kernel_alive:false`，被误判成缺陷。
+   验收改为等 `ready && kernel_alive`（实测 12.6 s 才真就绪）。
+
+顺带：`server._pwsh()` 在 `shutil.which` 全落空时回退 `System32\WindowsPowerShell\v1.0\powershell.exe`，
+避免陌生人机器（PATH 被裁）起不了内核。**最终成绩：解压→起服务 6.6 s、内核就绪 12.6 s、
+MCP 25 个工具、杀进程后端口释放、目录删净、不留计划任务与 Run 项 → PASS。**
+
 ### 新增：引擎自愈、取端并行化、投机解码参数、自带内核的发版包（v0.16.0 实测）
 
 - `pf_model_ensure` **引擎自愈**：发现 `llama-server.exe` 被改名成

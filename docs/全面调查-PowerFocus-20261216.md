@@ -228,3 +228,36 @@ ensure 第二次: already_running=true took=0.0s  wall=0.05s
 `tools/soak.py --hours 4 --every 30`：每 30 秒读一次健康、MCP 工具面、显存/功率、
 提交内存、驱动复位计数，每 5 分钟写摘要。训练占卡期间只读不压，
 能证明"长时间不崩、不泄漏、状态可查"；吞吐结论仍由 bench 系列负责。
+---
+
+## 11. 2026-12-16 02:4x 追加：Day5 PASS、投机解码负收益、PATH 三个坑
+
+**A. 干净环境验收 PASS（Day5 闭环）**
+
+解压到空目录 → 起服务 6.6 s → 内核就绪 12.6 s → MCP 25 个工具 → 杀进程后端口释放 →
+目录删净 → 不留计划任务与 Run 项。报告 `tools/accept-clean-env-20261216-0242.json`。
+
+连过四轮才 PASS，四个真因（详见错误库 101）：
+1. 发版包只装 exe 不装内核 → `kernel_alive:false`；
+2. 全机单实例互斥体 → "已有实例在运行，退出"；
+3. PATH 里没有 `taskkill` → 清理动作三轮空转，把脚本 bug 记成产品 bug；
+4. 健康接口先于内核就绪返回 → 4.6 s 就判 `kernel_alive:false`（实际 12.6 s 才就绪）。
+
+**B. 投机解码实测：负收益，默认关**
+
+同族 draft（Qwen3-0.6B-Q8_0，610 MB）配 Qwen3-8B-Q4_K_M，5 轮 256 token 取中位：
+
+| 变体 | 中位 tok/s | 接受率 |
+|---|---|---|
+| draft 关 | 45.38 | — |
+| draft 开 | 21.90 | 22.9%（164/715） |
+
+净 −51.7%。原因：8 GB 卡本来就是显存带宽瓶颈，draft 再抢 600 MB 带宽，而每步多算 8 个候选只中 1~2 个。两个配置坑：build 12032 必须显式 `--spec-type draft-simple`（否则 `timings.draft_n` 为 null，等于白配）；跨族 draft 直接报 vocab 不兼容。
+
+**C. 本机 PATH 被裁：系统命令全失踪**
+
+`powershell` / `pwsh` / `taskkill` / `nvidia-smi` 都不在 PATH，PATH 里没有 `C:\Windows\System32`。这坑连踩三次（等待器永远等不到 GPU 窗口、验收清理空转、陌生人机器内核起不来）。现在统一绝对路径 + 路径探测，产品侧 `_pwsh()` 回退 `System32\WindowsPowerShell\v1.0\powershell.exe`。
+
+**D. 长稳在跑**
+
+`tools/soak.py --hours 6 --every 30` 已启动，当前真实工况是训练占卡（死线 06:40）。首条摘要：`health=ok(v0.16.0,kernel=True) mcp=ok(14 工具) gpu=7306MB/63%/47.99W 提交可用=775MB`。14 个工具是**只读默认面**；写工具要 `POWERFOCUS_MCP_ALLOW_WRITE=1`，全开是 25 个。

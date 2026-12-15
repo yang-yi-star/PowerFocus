@@ -1,0 +1,20 @@
+{
+  "at": "2026-12-16T02:32:21",
+  "base": "D:\\temp\\pf-accept-h1weqcuf",
+  "checks": {
+    "cleared_previous_instances": true,
+    "zip_has_exe": true,
+    "started_in_60s": false,
+    "health": null,
+    "new_ports": [],
+    "app_logs": [
+      "D:\\temp\\pf-accept-h1weqcuf\\localappdata\\PowerFocus\\v0.10\\logs\\desktop.log"
+    ]
+  },
+  "ready_sec": 60.8,
+  "app_log_tail": [
+    "2026-12-16 02:32:48 已有实例在运行，退出"
+  ],
+  "error": "干净环境启动失败，60 秒内没有健康接口",
+  "verdict": "FAIL"
+}

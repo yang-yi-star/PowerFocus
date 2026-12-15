@@ -268,6 +268,7 @@
       }
     } catch (_) { /* file:// 或受限环境下忽略 */ }
     if (name === 'processes' && !sceneLoaded) loadScenes();
+    if (name === 'chat') { loadSessions(); loadWatchdog(); }
     if (name === 'models') { refreshModels(); refreshMcp(false); }
     if (name === 'security') { refreshSecurity(); if (!scanLoaded) refreshScan(); }
     if (name === 'bootstrap' && !bootstrapLoaded) loadBootstrap();
@@ -589,6 +590,214 @@
     }
   }
 
+  /* ---------------- 会话（持久化在后端 sessions.py） ---------------- */
+  let sessId = null;
+
+  function fmtTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts * 1000);
+    const now = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return d.toDateString() === now.toDateString()
+      ? (hh + ':' + mm) : ((d.getMonth() + 1) + '/' + d.getDate());
+  }
+
+  async function loadSessions() {
+    const box = $('sess-list');
+    if (!box) return;
+    try {
+      const r = await api('/api/sessions');
+      const list = r.sessions || [];
+      box.textContent = '';
+      if (!list.length) {
+        box.appendChild(el('div', { class: 'sess-empty', text: '还没有会话。发第一句话就会自动建一个。' }));
+        return;
+      }
+      list.forEach((s) => {
+        const row = el('div', { class: 'sess-item' + (s.id === sessId ? ' active' : '') });
+        row.appendChild(el('span', { class: 't', text: s.title || '新对话', title: (s.last || s.title || '') }));
+        row.appendChild(el('span', { class: 'hint', text: fmtTime(s.updated) }));
+        const del = el('button', { class: 'del', text: '×', title: '删除这个会话' });
+        del.addEventListener('click', (ev) => { ev.stopPropagation(); removeSession(s.id); });
+        row.appendChild(del);
+        row.addEventListener('click', () => openSession(s.id));
+        box.appendChild(row);
+      });
+    } catch (e) { /* 列表失败不影响对话本身 */ }
+  }
+
+  function emptyNode() {
+    const empty = el('div', { class: 'chat-empty', id: 'chat-empty' });
+    empty.appendChild(el('div', { class: 'ce-title', text: '说一句你要做什么，它自己看数据、自己动手。' }));
+    empty.appendChild(el('div', { class: 'ce-sub', text: '可逆动作直接执行并记审计；破坏性动作不在它能力里。' }));
+    const chips = el('div', { class: 'chips' });
+    ['游戏有点卡', '帮我腾点内存', '现在机器什么状态'].forEach((t) => {
+      const c = el('button', { class: 'chip', text: t });
+      c.addEventListener('click', () => {
+        const input = $('chat-input');
+        if (!input) return;
+        input.value = t;
+        sendChat();
+      });
+      chips.appendChild(c);
+    });
+    empty.appendChild(chips);
+    return empty;
+  }
+
+  async function ensureSession() {
+    if (sessId) return sessId;
+    try {
+      const r = await api('/api/sessions', { method: 'POST', body: { title: '' } });
+      sessId = (r.session || {}).id || null;
+    } catch (e) { sessId = null; }
+    return sessId;
+  }
+
+  async function newSession() {
+    try {
+      const r = await api('/api/sessions', { method: 'POST', body: { title: '' } });
+      sessId = (r.session || {}).id || null;
+      chatHistory = [];
+      const list = $('chat-list');
+      if (list) { list.textContent = ''; list.appendChild(emptyNode()); }
+      await loadSessions();
+      const input = $('chat-input');
+      if (input) input.focus();
+    } catch (e) { toast('新建会话失败：' + (e.message || e), 'err'); }
+  }
+
+  function renderStoredAssistant(m) {
+    const bubble = el('div', { class: 'msg bot' });
+    const steps = el('div', { class: 'steps' });
+    const extra = m.extra || {};
+    (extra.steps || []).forEach((s) => {
+      const line = el('div', { class: 'step' + (s.ok ? '' : ' bad') + (s.executed ? ' exec' : '') });
+      line.appendChild(el('span', { class: 'step-tool', text: TOOL_LABEL[s.tool] || s.tool }));
+      line.appendChild(el('span', { class: 'step-sum', text: (s.executed ? '✓ ' : '') + (s.summary || '') }));
+      steps.appendChild(line);
+    });
+    if (steps.children.length) bubble.appendChild(steps);
+    bubble.appendChild(el('div', { class: 'agent-text', text: m.content || '' }));
+    $('chat-list').appendChild(bubble);
+    return bubble;
+  }
+
+  async function openSession(id) {
+    if (!id || id === sessId) return;
+    try {
+      const r = await api('/api/sessions/' + encodeURIComponent(id));
+      const s = r.session || {};
+      sessId = s.id;
+      chatHistory = [];
+      const list = $('chat-list');
+      list.textContent = '';
+      const msgs = s.messages || [];
+      if (!msgs.length) list.appendChild(emptyNode());
+      msgs.forEach((m) => {
+        if (m.role === 'user') chatAppend('user', m.content);
+        else renderStoredAssistant(m);
+        chatHistory.push({ role: m.role, content: m.content });
+      });
+      list.scrollTop = list.scrollHeight;
+      await loadSessions();
+    } catch (e) { toast('打开会话失败：' + (e.message || e), 'err'); }
+  }
+
+  async function removeSession(id) {
+    try {
+      await api('/api/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+      if (id === sessId) {
+        sessId = null;
+        chatHistory = [];
+        const list = $('chat-list');
+        if (list) { list.textContent = ''; list.appendChild(emptyNode()); }
+      }
+      await loadSessions();
+    } catch (e) { toast('删除失败：' + (e.message || e), 'err'); }
+  }
+
+  async function persistMsg(role, content, extra) {
+    if (!sessId) return;
+    try {
+      await api('/api/sessions/' + encodeURIComponent(sessId) + '/messages',
+        { method: 'POST', body: { role: role, content: content, extra: extra || null } });
+    } catch (e) { /* 落盘失败不打断对话 */ }
+  }
+
+  /* ---------------- 技能（一句话动作，点一下就走智能体） ---------------- */
+  const SKILLS = [
+    { label: '腾内存', prompt: '内存有点高，帮我清理一下内存' },
+    { label: '高性能电源', prompt: '把电源方案切到高性能' },
+    { label: '聚焦前台', prompt: '把当前前台程序设成高优先级' },
+    { label: '解除聚焦', prompt: '解除当前的进程聚焦' },
+    { label: '起模型服务', prompt: '启动本地模型服务' },
+    { label: '停模型服务', prompt: '停止本地模型服务' },
+    { label: '看机器状态', prompt: '现在 CPU 和内存什么状态' },
+    { label: '查进程占用', prompt: '列出占 CPU 最高的几个进程' }
+  ];
+
+  function renderSkills() {
+    const box = $('skill-grid');
+    if (!box) return;
+    box.textContent = '';
+    SKILLS.forEach((s) => {
+      const b = el('button', { class: 'skill-btn', text: s.label, title: s.prompt });
+      b.addEventListener('click', () => {
+        const input = $('chat-input');
+        if (!input) return;
+        input.value = s.prompt;
+        sendChat();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  /* ---------------- 后台巡检（watchdog.py） ---------------- */
+  function wdNote(r) {
+    return r.enabled
+      ? ('每 ' + r.interval + ' 秒看一次；只在 CPU≥' + r.thresholds.cpu + '% 或内存≥'
+        + r.thresholds.mem + '% 持续 ' + r.thresholds.consecutive + ' 次时记事件。')
+      : '常驻后台读快照，只在异常时记一条事件，不执行任何动作。';
+  }
+
+  function renderWdEvents(events) {
+    const box = $('wd-events');
+    if (!box) return;
+    box.textContent = '';
+    if (!events || !events.length) {
+      box.appendChild(el('div', { class: 'sess-empty', text: '暂无后台事件。' }));
+      return;
+    }
+    events.slice(-12).reverse().forEach((ev) => {
+      const row = el('div', { class: 'wd-item ' + (ev.kind || '') });
+      row.appendChild(el('span', { class: 'k', text: fmtTime(ev.ts) + ' ' }));
+      row.appendChild(document.createTextNode(ev.text || ''));
+      box.appendChild(row);
+    });
+  }
+
+  async function loadWatchdog() {
+    try {
+      const r = await api('/api/watchdog');
+      const t = $('wd-toggle');
+      if (t) t.checked = !!r.enabled;
+      renderWdEvents(r.events || []);
+      const note = $('wd-note');
+      if (note) note.textContent = wdNote(r);
+    } catch (e) { /* 巡检状态读不到不影响对话 */ }
+  }
+
+  async function setWatchdog(on) {
+    try {
+      const r = await api('/api/watchdog', { method: 'POST', body: { enabled: !!on } });
+      renderWdEvents(r.events || []);
+      const note = $('wd-note');
+      if (note) note.textContent = wdNote(r);
+    } catch (e) { toast('设置失败：' + (e.message || e), 'err'); }
+  }
+
   /* ---------------- 对话 ---------------- */
   function chatAppend(role, text) {
     const empty = $('chat-empty');
@@ -604,8 +813,10 @@
     const text = (input.value || '').trim();
     if (!text) return;
     input.value = '';
+    await ensureSession();
     chatAppend('user', text);
     chatHistory.push({ role: 'user', content: text });
+    persistMsg('user', text);
     if (chatMode === 'agent') { await agentSend(text); return; }
     const target = $('chat-target').value;
     const bubble = chatAppend('bot', '');
@@ -647,7 +858,7 @@
         }
       }
       if (!acc) { bubble.classList.add('sys'); bubble.textContent = '（模型没有返回内容）'; }
-      else chatHistory.push({ role: 'assistant', content: acc });
+      else { chatHistory.push({ role: 'assistant', content: acc }); persistMsg('assistant', acc); }
     } catch (e) {
       bubble.classList.add('err');
       bubble.textContent = e.message || String(e);
@@ -758,6 +969,7 @@
       body.textContent = r.reply || '（没有回答）';
       renderProposals(props, r.proposals);
       chatHistory.push({ role: 'assistant', content: r.reply || '' });
+      persistMsg('assistant', r.reply || '', { steps: r.steps || [], executed: r.executed || [] });
       if (r.tools_supported === false) {
         steps.appendChild(el('div', { class: 'step bad', text: '该模型不支持工具调用，本轮只做了纯文本回答' }));
       }
@@ -1955,6 +2167,19 @@
 
     $('chat-send').addEventListener('click', sendChat);
     $('chat-input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') sendChat(); });
+    const sessNew = $('sess-new');
+    if (sessNew) sessNew.addEventListener('click', newSession);
+    const wdToggle = $('wd-toggle');
+    if (wdToggle) wdToggle.addEventListener('change', () => setWatchdog(wdToggle.checked));
+    renderSkills();
+    document.querySelectorAll('.chip[data-prompt]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const input = $('chat-input');
+        if (!input) return;
+        input.value = chip.dataset.prompt || '';
+        sendChat();
+      });
+    });
     document.querySelectorAll('#chat-mode .seg-btn').forEach((b) => {
       b.addEventListener('click', () => setChatMode(b.dataset.mode));
     });
@@ -2035,6 +2260,9 @@
     }
     schedulePoll();
     maybeOnboard(prefs);
+    /* 工作台左右两栏：会话列表与巡检状态，启动就载一次 */
+    loadSessions();
+    loadWatchdog();
     try {
       const h = String((typeof location !== 'undefined' && location.hash) || '').replace(/^#/, '');
       if (VIEW_ORDER.indexOf(h) >= 0) switchView(h);

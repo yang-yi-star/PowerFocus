@@ -101,6 +101,17 @@ def main() -> int:
 
     report = {"at": datetime.now().isoformat(timespec="seconds"),
               "base": str(base), "checks": {}}
+    # 应用是"全机单实例"：只要别处有一份在跑，新解压的那份会直接退出
+    # （日志写"已有实例在运行，退出"）。验收前必须先清场，否则测的是锁不是安装。
+    running = ps("Get-Process | Where-Object { $_.ProcessName -match "
+                 "'PowerFocus|电脑算力调度中心' } | Select-Object -ExpandProperty Id")
+    killed = [int(x) for x in running.split() if x.strip().isdigit()]
+    for pid in killed:
+        ps(f"& 'C:\\Windows\\System32\\taskkill.exe' /PID {pid} /T /F")
+    if killed:
+        log(f"清场：停掉已在运行的实例 {killed}（单实例锁是全机的）")
+        time.sleep(3)
+    report["checks"]["cleared_previous_instances"] = True
     tasks_before, reg_before = new_tasks(), run_reg()
     ports_before = listening_ports()
 
@@ -116,6 +127,8 @@ def main() -> int:
         env = {**os.environ}
         for k, d in env_dirs.items():
             env[k] = str(d)
+        # 单实例锁默认全机唯一；验收用独立命名空间，才测得到"安装能不能用"
+        env["POWERFOCUS_INSTANCE_ID"] = "accept-" + base.name
 
         # ---- 2. 启动并等健康 ----
         t0 = time.time()
@@ -138,13 +151,43 @@ def main() -> int:
         report["checks"]["started_in_60s"] = port is not None
         report["checks"]["health"] = h
         report["ready_sec"] = ready_sec
+        if port is None:
+            report["checks"]["new_ports"] = sorted(listening_ports() - ports_before)
+            logdir = env_dirs["LOCALAPPDATA"] / "PowerFocus"
+            logs = list(logdir.rglob("*.log")) if logdir.exists() else []
+            report["checks"]["app_logs"] = [str(p) for p in logs]
+            if logs:
+                tail = logs[-1].read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
+                report["app_log_tail"] = tail
+                log("应用日志尾部：" + " | ".join(tail[-5:]))
+            log(f"没等到健康：新开端口 {report['checks']['new_ports']}")
+            raise RuntimeError("干净环境启动失败，60 秒内没有健康接口")
         log(f"健康：端口 {port}，{ready_sec} 秒就绪，{json.dumps(h, ensure_ascii=False)[:200]}")
+
+        # ---- 2b. 等内核真正就绪 ----
+        # /api/health 先返回、内核（PowerShell 内核进程）还在起，直接判 kernel_alive
+        # 会误判成缺陷（实测 4.6s 拿到 app=ok 但 kernel_alive=false，2 秒后才是 true）。
+        k0 = time.time()
+        while time.time() - k0 < 60:
+            cur = health(port)
+            if cur:
+                h = cur
+                if cur.get("ready") and cur.get("kernel_alive"):
+                    break
+            time.sleep(1.5)
+        report["checks"]["health_after_kernel"] = h
+        report["kernel_ready_sec"] = round(time.time() - t0, 1)
+        log(f"内核：alive={h.get('kernel_alive')} ready={h.get('ready')} "
+            f"共 {report['kernel_ready_sec']} 秒")
 
         # ---- 3. 确认跑的是临时目录这一份 ----
         # PyInstaller 引导进程会再拉起子进程，所以按 exe 路径找真实进程
         real_pid = None
-        out = ps("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "
-                 f"'%{base}%' }} | Select-Object -ExpandProperty ProcessId")
+        # 用 Get-Process 的 Path，比 Win32_Process.ExecutablePath 稳（后者对某些
+        # 提权/沙箱起的进程会是空值，第一版因此 pids=[]，等于没杀干净）
+        out = ps(f"Get-Process -Name PowerFocus -ErrorAction SilentlyContinue | "
+                 f"Where-Object {{ $_.Path -and $_.Path.StartsWith('{base}', 'OrdinalIgnoreCase') }} | "
+                 f"Select-Object -ExpandProperty Id")
         pids = [int(x) for x in out.split() if x.strip().isdigit()]
         if pids:
             real_pid = pids[0]
@@ -190,11 +233,20 @@ def main() -> int:
         owner = ps(f"(Get-NetTCPConnection -LocalPort {port} -State Listen "
                    "-ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess")
         kill_pids = {int(x) for x in owner.split() if x.strip().isdigit()} | set(pids)
+        # PATH 里没有 taskkill（实测本机 shim 把 System32 裁掉了），必须绝对路径
+        TK = r"C:\Windows\System32\taskkill.exe"
         for pid in kill_pids:
-            ps(f"taskkill /PID {pid} /T /F")
+            ps(f"& '{TK}' /PID {pid} /T /F")
+        # WebView2 的子进程（msedgewebview2）不吃 /T，它单独挂在 AppContainer 里，
+        # 会一直锁着 user-data-dir；按命令行里的临时目录再扫一遍杀掉
+        web = ps("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and "
+                 f"$_.CommandLine.Contains('{base}') }} | Select-Object -ExpandProperty ProcessId")
+        for pid in {int(x) for x in web.split() if x.strip().isdigit()} - kill_pids:
+            ps(f"& '{TK}' /PID {pid} /T /F")
         time.sleep(2.0)
-        left = ps("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "
-                  f"'%{base}%' }} | Measure-Object | Select-Object -ExpandProperty Count")
+        left = ps("Get-Process -Name PowerFocus -ErrorAction SilentlyContinue | "
+                  f"Where-Object {{ $_.Path -and $_.Path.StartsWith('{base}', 'OrdinalIgnoreCase') }} | "
+                  "Measure-Object | Select-Object -ExpandProperty Count")
         still = health(port) is not None
         term = 0
         try:
@@ -208,11 +260,23 @@ def main() -> int:
         log(f"清理：剩余进程 {left or '0'}，端口 {port} 仍响应？{still}")
 
         # ---- 6. 卸载：删目录 ----
-        shutil.rmtree(base, ignore_errors=True)
+        # 进程刚被杀时还有句柄没释放，直接删会失败；重试 10 秒再判
+        for _ in range(10):
+            shutil.rmtree(base, ignore_errors=True)
+            if not base.exists():
+                break
+            time.sleep(1.0)
         report["checks"]["cleanup_removed_dir"] = not base.exists()
         report["checks"]["no_new_scheduled_task"] = (new_tasks() == tasks_before)
         report["checks"]["no_new_run_key"] = (run_reg() == reg_before)
         log(f"卸载后目录存在？{base.exists()}")
+    except RuntimeError as e:
+        log(f"中断：{e}")
+        report["error"] = str(e)
+        try:
+            ps(f"& 'C:\\Windows\\System32\\taskkill.exe' /PID {proc.pid} /T /F")
+        except (OSError, subprocess.SubprocessError):
+            pass
     finally:
         try:
             if base.exists():
@@ -223,7 +287,10 @@ def main() -> int:
     ok = all([report["checks"].get("zip_has_exe"),
               report["checks"].get("started_in_60s"),
               (report["checks"].get("health") or {}).get("app") == "ok",
-              (report["checks"].get("health") or {}).get("kernel_alive") is True,
+              (report["checks"].get("health_after_kernel") or
+               report["checks"].get("health") or {}).get("kernel_alive") is True,
+              (report["checks"].get("health_after_kernel") or
+               report["checks"].get("health") or {}).get("ready") is True,
               report["checks"].get("no_leftover_process"),
               report["checks"].get("port_released"),
               report["checks"].get("cleanup_removed_dir"),

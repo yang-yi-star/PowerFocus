@@ -39,6 +39,8 @@ import temp_log
 import version
 import preferences
 import agent as agent_mod
+import sessions as sessions_mod
+import watchdog as watchdog_mod
 import update_manager
 
 # pythonnet 预加载（2026-11-15 修复）：CLR 首次导入要花时间，若后台温度采集线程
@@ -307,6 +309,9 @@ ALLOWED_ACTIONS = {
     "list_requests", "mem_guard", "router_status", "list_model_profiles",
     "model_identity", "start_router", "stop_router", "boost_model",
     "suspend_process", "resume_process", "authorize", "revoke",
+    # 规则引擎：此前内核支持但这层白名单没放行，导致 MCP 走 HTTP 时
+    # pf_rules_control 一律 400。三处白名单（内核 / 本层 / MCP _ACTIONS）必须同步。
+    "start_rules", "stop_rules", "list_rules", "apply_rules",
 }
 DESTRUCTIVE_ACTIONS = {"kill_process", "stress_process"}
 TOKEN_ACTIONS = {"authorize", "revoke", "suspend_process", "resume_process"}   # 内核要求 token，由后端自动注入
@@ -348,6 +353,8 @@ async def _start_samplers():
     智能体看到的是一台"假机器"——这比报错更危险。
     """
     start_background()
+    # 后台巡检线程只待命不起作用，用户在前端点开才 enabled（默认关）。
+    watchdog_mod.start(lambda: SNAP.get())
 
 
 class _SecurityMW(security.SecurityMiddleware):
@@ -759,7 +766,12 @@ def gpu_thermal(force: bool = False) -> dict:
 # ---------- 命令总线 ----------
 def _pwsh() -> str:
     import shutil
-    return shutil.which("pwsh") or shutil.which("powershell") or "pwsh.exe"
+    return (shutil.which("pwsh") or shutil.which("powershell")
+            # 陌生人机器上 PATH 可能被裁掉，但 5.1 一定装在 System32
+            or (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+                if Path(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").exists()
+                else None)
+            or "pwsh.exe")
 
 
 def _atomic_token(path: Path) -> str:
@@ -1334,6 +1346,84 @@ async def mcp_status():
             pass
         info["command"] = 'python "%s"' % server_path
     return info
+
+
+# ---------- 会话与后台巡检 ----------
+
+@app.get("/api/sessions")
+async def sessions_list():
+    return {"sessions": sessions_mod.list_sessions()}
+
+
+@app.post("/api/sessions")
+async def sessions_create(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    s = sessions_mod.create(str((body or {}).get("title") or ""))
+    return {"session": sessions_mod.summary(s)}
+
+
+@app.get("/api/sessions/{sid}")
+async def sessions_get(sid: str):
+    s = sessions_mod.get(sid)
+    if s is None:
+        raise HTTPException(404, "会话不存在")
+    return {"session": s}
+
+
+@app.patch("/api/sessions/{sid}")
+async def sessions_rename(sid: str, req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(400, "请求体不是合法 JSON")
+    s = sessions_mod.rename(sid, str((body or {}).get("title") or ""))
+    if s is None:
+        raise HTTPException(404, "会话不存在")
+    return {"session": sessions_mod.summary(s)}
+
+
+@app.delete("/api/sessions/{sid}")
+async def sessions_delete(sid: str):
+    if not sessions_mod.delete(sid):
+        raise HTTPException(404, "会话不存在")
+    return {"ok": True}
+
+
+@app.post("/api/sessions/{sid}/messages")
+async def sessions_append(sid: str, req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        raise HTTPException(400, "请求体不是合法 JSON")
+    body = body or {}
+    s = sessions_mod.append(sid, body.get("role"), body.get("content"), body.get("extra"))
+    if s is None:
+        raise HTTPException(404, "会话不存在或 role 非法")
+    return {"ok": True, "title": s.get("title")}
+
+
+@app.get("/api/watchdog")
+async def watchdog_get():
+    return watchdog_mod.status()
+
+
+@app.post("/api/watchdog")
+async def watchdog_set(req: Request):
+    try:
+        body = await req.json()
+    except Exception:
+        body = {}
+    body = body or {}
+    out = watchdog_mod.configure(body.get("enabled"), body.get("interval"))
+    try:
+        security.audit("watchdog_configure",
+                       {"enabled": out.get("enabled"), "interval": out.get("interval")})
+    except Exception:
+        pass
+    return out
 
 
 @app.post("/api/agent")

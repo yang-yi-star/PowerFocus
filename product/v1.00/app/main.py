@@ -87,7 +87,13 @@ def notify_already_running():
 
 
 def single_instance() -> bool:
-    """命名互斥体，防止重复打开多个窗口。"""
+    """命名互斥体，防止重复打开多个窗口。
+
+    互斥体名默认还是全机唯一（正常用户双击两次只留一个窗口）。
+    但允许用 POWERFOCUS_INSTANCE_ID 把它分成不同"实例命名空间"：
+    干净环境验收、便携副本、多份数据目录并行跑的时候，不会被别人的锁挡回去
+    （实测：不带这个开关时，干净目录解压启动只会写"已有实例在运行，退出"）。
+    """
     global _MUTEX_HANDLE
     try:
         # WinDLL(use_last_error=True) 把 LastError 存进线程私有槽，
@@ -95,7 +101,9 @@ def single_instance() -> bool:
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
         k32.CreateMutexW.restype = ctypes.c_void_p
         k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
-        h = k32.CreateMutexW(None, False, "Global\\PowerFocusDesktop_v1")
+        ns = (os.environ.get("POWERFOCUS_INSTANCE_ID") or "").strip()
+        name = "Global\\PowerFocusDesktop_v1" + (("-" + ns) if ns else "")
+        h = k32.CreateMutexW(None, False, name)
         if not h:
             # 创建失败不等于「首个实例」，必须按失败处理。
             return False

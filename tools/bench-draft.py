@@ -26,7 +26,10 @@ from pathlib import Path
 ROOT = Path(r"E:\PowerFocus")
 PWSH = r"C:\Tools\PowerShell7\pwsh.EXE"
 NVSMI = r"C:\Windows\System32\nvidia-smi.exe"
-DRAFT = r"D:\Model_Zone\qwen2.5-0.5b-instruct-q4_k_m.gguf"
+DRAFT = os.environ.get("PF_DRAFT") or r"D:\Model_Zone\qwen2.5-0.5b-instruct-q4_k_m.gguf"
+PSX = next((p for p in (r"C:\Tools\PowerShell7\pwsh.EXE",
+                         r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+            if Path(p).exists()), "powershell")
 ENGINE = Path(r"E:\Program Files\llama.cpp\bin\llama-server.exe")
 PORT = 18090
 MODEL = "Qwen3-8B"
@@ -54,14 +57,17 @@ def gpu_free_mb() -> int | None:
 
 
 def training_running() -> bool:
+    # PATH 里没有 powershell/pwsh，必须绝对路径；否则 FileNotFound 会被当成"在跑"，
+    # 于是永远等不到窗口（实测卡了两轮才发现）。
     try:
         out = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
+            [PSX, "-NoProfile", "-Command",
              "(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
              "Where-Object { $_.CommandLine -match 'train_offload' } | Measure-Object).Count"],
             capture_output=True, text=True, timeout=30).stdout.strip()
         return out not in ("", "0")
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"查训练进程失败（按在跑处理）：{e}")
         return True   # 查不清就当它在跑，保守
 
 

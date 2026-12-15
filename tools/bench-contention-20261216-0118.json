@@ -1,0 +1,46 @@
+{
+  "generated_at": "2026-12-16T01:15:47",
+  "model": "Qwen3-8B",
+  "max_tokens": 256,
+  "rounds": 3,
+  "clean": {
+    "median": 36.46,
+    "min": 36.34,
+    "max": 36.54,
+    "rows": [
+      {
+        "tok_s": 36.46,
+        "wall": 7.15,
+        "tokens": 256
+      },
+      {
+        "tok_s": 36.54,
+        "wall": 7.06,
+        "tokens": 256
+      },
+      {
+        "tok_s": 36.34,
+        "wall": 7.07,
+        "tokens": 256
+      }
+    ]
+  },
+  "noisy": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "rows": []
+  },
+  "affinity": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "rows": []
+  },
+  "saturate": {
+    "median": 0.0,
+    "min": 0.0,
+    "max": 0.0,
+    "rows": []
+  }
+}

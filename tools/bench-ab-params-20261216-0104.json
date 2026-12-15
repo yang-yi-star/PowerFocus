@@ -1,0 +1,86 @@
+{
+  "generated_at": "2026-12-16T01:04:30",
+  "model": "Qwen3-8B",
+  "prompt": "用五句话说明显存带宽对推理吞吐的影响，每句都要完整，不要举例。",
+  "max_tokens": 256,
+  "rounds": 5,
+  "warmup": 1,
+  "base": {
+    "ngl": 99,
+    "ctx": 8192,
+    "flash_attn": "on",
+    "cache_k": "q8_0",
+    "cache_v": "f16",
+    "threads": 16,
+    "threads_batch": 8
+  },
+  "restored_to_base": true,
+  "results": [
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 13.36,
+      "gpu_used_mb": 6264,
+      "median_tok_s": 21.57,
+      "min_tok_s": 7.08,
+      "max_tok_s": 21.72,
+      "spread_pct": 67.87,
+      "rounds_done": 5,
+      "rows": [
+        {
+          "tok_s": 7.08,
+          "wall_s": 36.15,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 14.68,
+          "source": "timings",
+          "round": 1
+        },
+        {
+          "tok_s": 20.54,
+          "wall_s": 12.49,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 19.93,
+          "source": "timings",
+          "round": 2
+        },
+        {
+          "tok_s": 21.57,
+          "wall_s": 11.88,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 19.11,
+          "source": "timings",
+          "round": 3
+        },
+        {
+          "tok_s": 21.58,
+          "wall_s": 11.87,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 20.81,
+          "source": "timings",
+          "round": 4
+        },
+        {
+          "tok_s": 21.72,
+          "wall_s": 11.8,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 21.01,
+          "source": "timings",
+          "round": 5
+        }
+      ]
+    }
+  ]
+}

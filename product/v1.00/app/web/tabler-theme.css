@@ -1,0 +1,261 @@
+/* ============================================================
+   PowerFocus · Tabler visual layer
+   Base: downloaded @tabler/core 1.8.2 (MIT), vendor/tabler/LICENSE.
+   The previous hand-written gray theme stays as a fallback; this file
+   supplies the final typography, surfaces, controls and workbench skin.
+   ============================================================ */
+
+:root {
+  --pf-bg-page: #f6f8fc;
+  --pf-bg-panel: #ffffff;
+  --pf-bg-elevated: #ffffff;
+  --pf-bg-sunken: #f3f6fb;
+  --pf-nav-bg: #ffffff;
+  --pf-text-primary: #172033;
+  --pf-text-secondary: #526078;
+  --pf-text-tertiary: #7b879d;
+  --pf-text-ghost: #a3adbd;
+  --pf-line: #e5eaf2;
+  --pf-line-strong: #d4dce9;
+  --pf-accent: #2563eb;
+  --pf-accent-hover: #1d4ed8;
+  --pf-accent-fg: #ffffff;
+  --pf-accent-dim: #eaf1ff;
+  --pf-font: Inter, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --pf-r-sm: 8px;
+  --pf-r-md: 12px;
+  --pf-r-lg: 16px;
+  --pf-shadow-1: 0 1px 2px rgba(23,32,51,.035), 0 5px 18px rgba(23,32,51,.035);
+  --pf-shadow-2: 0 18px 50px rgba(23,32,51,.10);
+}
+
+[data-theme="dark"] {
+  --pf-bg-page: #0d111b;
+  --pf-bg-panel: #141b28;
+  --pf-bg-elevated: #192231;
+  --pf-bg-sunken: #101724;
+  --pf-nav-bg: #101722;
+  --pf-text-primary: #edf2fb;
+  --pf-text-secondary: #a8b4c8;
+  --pf-text-tertiary: #7f8ca3;
+  --pf-text-ghost: #59667b;
+  --pf-line: #253044;
+  --pf-line-strong: #344158;
+  --pf-accent: #6f9cff;
+  --pf-accent-hover: #8db1ff;
+  --pf-accent-fg: #0b1730;
+  --pf-accent-dim: #1a2c4f;
+  --pf-shadow-1: 0 1px 2px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.14);
+  --pf-shadow-2: 0 18px 50px rgba(0,0,0,.35);
+}
+
+html, body { font-family: var(--pf-font); }
+body {
+  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-rows: 64px minmax(0, 1fr) 28px;
+  background: var(--pf-bg-page);
+  font-size: 14px;
+}
+body.sb-min { grid-template-columns: 68px minmax(0, 1fr); }
+
+/* ---------- top bar ---------- */
+header {
+  padding: 0 22px;
+  gap: 28px;
+  background: var(--pf-bg-panel);
+  border-bottom: 1px solid var(--pf-line);
+}
+.brand { gap: 11px; min-width: 176px; }
+.logo {
+  width: 34px; height: 34px; border-radius: 10px;
+  display: flex; align-items: flex-end; justify-content: center; gap: 3px;
+  padding: 8px;
+  background: linear-gradient(145deg, #5b8cff, #2455dc);
+  box-shadow: 0 5px 14px rgba(37,99,235,.25);
+}
+.logo::after { display: none; }
+.logo span { width: 4px; border-radius: 3px; background: #fff; opacity: .96; }
+.logo span:nth-child(1) { height: 9px; }
+.logo span:nth-child(2) { height: 17px; }
+.logo span:nth-child(3) { height: 13px; }
+.brand h1 { font-size: 16px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; color: var(--pf-text-primary); }
+.brand .sub { display: block; margin-top: 3px; font-size: 10px; line-height: 1; color: var(--pf-text-tertiary); }
+.gauges { gap: 22px; padding-left: 24px; border-left: 1px solid var(--pf-line); }
+.gauge { gap: 8px; }
+.gauge .name { font-size: 11px; font-weight: 500; }
+.gauge .num { font-size: 12px; font-weight: 600; color: var(--pf-text-primary); }
+.track { width: 54px; height: 4px; background: var(--pf-bg-sunken); }
+.pills { gap: 16px; }
+.pill { font-size: 11px; color: var(--pf-text-secondary); }
+.dot { width: 7px; height: 7px; box-shadow: 0 0 0 3px var(--pf-bg-sunken); }
+.dot.on { box-shadow: 0 0 0 3px var(--pf-ok-dim); }
+#theme-toggle { width: 34px; height: 34px; border: 1px solid var(--pf-line); background: var(--pf-bg-sunken); }
+#theme-toggle svg { width: 16px; height: 16px; }
+
+/* ---------- application navigation ---------- */
+nav { padding: 18px 12px 12px; background: var(--pf-nav-bg); border-right: 1px solid var(--pf-line); gap: 4px; }
+#sb-toggle { align-self: flex-end; width: 28px; height: 28px; margin: 0 2px 14px; background: var(--pf-bg-sunken); }
+.navbtn {
+  height: 40px; padding: 0 12px; gap: 11px; border-radius: 9px;
+  font-size: 13px; font-weight: 500;
+}
+.navbtn .ico, .navbtn .ico svg { width: 18px; height: 18px; }
+.navbtn .ico { color: var(--pf-text-tertiary); }
+.navbtn:hover { background: var(--pf-bg-sunken); }
+.navbtn.active {
+  color: var(--pf-accent); background: var(--pf-accent-dim);
+  box-shadow: none; font-weight: 650;
+}
+.navbtn.active .ico { color: var(--pf-accent); }
+nav .group, nav .gtoggle { padding: 22px 12px 8px; font-size: 10px; letter-spacing: .1em; }
+nav .foot { margin: auto 4px 0; padding: 14px 8px 4px; font-size: 10px; }
+
+/* ---------- shared surfaces and controls ---------- */
+main { padding: 26px 28px 24px; }
+.view { max-width: none; gap: 22px; }
+.panel > .head { color: var(--pf-text-primary); }
+.panel-title { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+.hint { color: var(--pf-text-tertiary); }
+.btn {
+  height: 34px; border-radius: 8px; padding: 0 13px;
+  font-size: 12px; font-weight: 550;
+  border-color: var(--pf-line-strong); background: var(--pf-bg-panel);
+}
+.btn.primary { background: var(--pf-accent); border-color: var(--pf-accent); }
+input, select, textarea {
+  border-color: var(--pf-line-strong) !important;
+  background-color: var(--pf-bg-panel) !important;
+  color: var(--pf-text-primary) !important;
+  border-radius: 8px !important;
+}
+input::placeholder, textarea::placeholder { color: var(--pf-text-ghost) !important; }
+select { font-size: 12px; }
+.seg { background: var(--pf-bg-sunken); border: 1px solid var(--pf-line); border-radius: 9px; padding: 3px; }
+.seg-btn { border-radius: 6px; font-size: 11px; }
+.seg-btn.active { background: var(--pf-bg-panel); color: var(--pf-text-primary); box-shadow: 0 1px 4px rgba(23,32,51,.08); }
+
+/* ---------- agent page heading ---------- */
+.view[data-view="chat"] { overflow: hidden; gap: 20px; }
+.wb-title { display: flex; align-items: center; justify-content: space-between; flex: none; padding: 0 2px; }
+.eyebrow { color: var(--pf-accent); font-size: 9px; font-weight: 750; letter-spacing: .16em; margin-bottom: 7px; }
+.wb-title h2 { margin: 0; font-size: 25px; line-height: 1.2; letter-spacing: -.035em; font-weight: 720; color: var(--pf-text-primary); }
+.wb-title p { margin: 7px 0 0; font-size: 12px; color: var(--pf-text-tertiary); }
+.wb-online {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 1px solid var(--pf-line); border-radius: 999px;
+  background: var(--pf-bg-panel); color: var(--pf-text-secondary); font-size: 11px;
+}
+.wb-online span { width: 7px; height: 7px; border-radius: 50%; background: var(--pf-ok); box-shadow: 0 0 0 4px var(--pf-ok-dim); }
+
+/* ---------- three-pane workbench ---------- */
+.workbench {
+  flex: 1 1 auto; min-height: 0; height: auto;
+  display: grid; grid-template-columns: 220px minmax(360px, 1fr) 252px;
+  gap: 16px;
+}
+.sessbar, .skillsbar, .chatpanel {
+  background: var(--pf-bg-panel); border: 1px solid var(--pf-line);
+  border-radius: 14px; box-shadow: var(--pf-shadow-1);
+  min-height: 0; overflow: hidden;
+}
+.sessbar > .head, .skillsbar > .head { min-height: 56px; padding: 0 14px; border-bottom: 1px solid var(--pf-line); }
+.new-chat {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--pf-line-strong); border-radius: 8px; background: var(--pf-bg-panel);
+  color: var(--pf-text-secondary); font-size: 11px; cursor: pointer;
+}
+.new-chat span { color: var(--pf-accent); font-size: 16px; line-height: 1; }
+.new-chat:hover { border-color: var(--pf-accent); color: var(--pf-accent); }
+.sess-list { padding: 10px 8px; gap: 4px; }
+.sess-item { padding: 10px; border-radius: 9px; font-size: 12px; min-height: 42px; }
+.sess-item .hint { font-size: 9px; flex: none; }
+.sess-item.active { background: var(--pf-accent-dim); color: var(--pf-accent); }
+.sess-item.active .hint { color: var(--pf-accent); opacity: .65; }
+.sess-empty { padding: 18px 12px; font-size: 11px; }
+
+/* ---------- conversation ---------- */
+.chatpanel > .head { min-height: 62px; padding: 0 16px; gap: 10px; border-bottom: 1px solid var(--pf-line); }
+.agent-avatar {
+  width: 32px; height: 32px; display: grid; place-items: center; flex: none;
+  border-radius: 9px; color: #fff; font-size: 14px; font-weight: 750;
+  background: linear-gradient(145deg, #6b96ff, #2856cf);
+}
+.agent-heading { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.agent-heading small { font-size: 9px; color: var(--pf-text-tertiary); font-weight: 400; }
+.chatpanel .autonomy { margin-left: auto; margin-right: 0; }
+.chatpanel .seg { flex: none; }
+.chatpanel #chat-target { max-width: 104px; height: 32px; }
+.chatpanel > #agent-note { display: none; }
+.chat-list {
+  border: 0; border-radius: 0; background: var(--pf-bg-panel);
+  padding: 24px clamp(20px, 4vw, 56px); gap: 18px;
+}
+.msg { max-width: 82%; padding: 12px 16px; border-radius: 14px; font-size: 13px; line-height: 1.7; }
+.msg.user {
+  align-self: flex-end; color: #fff; background: var(--pf-accent);
+  border-bottom-right-radius: 4px; box-shadow: 0 5px 16px rgba(37,99,235,.16);
+}
+.msg.bot, .msg.model {
+  align-self: flex-start; color: var(--pf-text-primary); background: var(--pf-bg-sunken);
+  border: 1px solid var(--pf-line); border-bottom-left-radius: 4px;
+}
+.chat-empty { max-width: 480px; }
+.chat-empty::before {
+  content: "P"; display: grid; place-items: center; width: 58px; height: 58px;
+  margin: 0 auto 20px; border-radius: 17px; color: #fff;
+  font-size: 25px; font-weight: 750;
+  background: linear-gradient(145deg, #76a0ff, #2856cf);
+  box-shadow: 0 12px 30px rgba(37,99,235,.20);
+}
+.chat-empty .ce-title { font-size: 19px !important; line-height: 1.45 !important; font-weight: 680; color: var(--pf-text-primary) !important; letter-spacing: -.02em; }
+.chat-empty .ce-sub { margin-top: 8px; font-size: 12px !important; }
+.chips { margin-top: 22px; gap: 8px; }
+.chip { padding: 8px 13px; font-size: 11px; background: var(--pf-bg-panel); border-color: var(--pf-line-strong); }
+.chip:hover { background: var(--pf-accent-dim); color: var(--pf-accent); }
+.compose {
+  margin: 0 18px 18px; padding: 7px 7px 7px 15px; gap: 10px;
+  border: 1px solid var(--pf-line-strong); border-radius: 13px;
+  background: var(--pf-bg-panel); box-shadow: 0 5px 20px rgba(23,32,51,.06);
+}
+.compose:focus-within { border-color: var(--pf-accent); box-shadow: 0 0 0 3px var(--pf-accent-dim); }
+.compose input {
+  min-width: 0; height: 38px; border: 0 !important; border-radius: 0 !important;
+  background: transparent !important; box-shadow: none !important; font-size: 13px;
+}
+.compose .btn.primary { height: 38px; min-width: 70px; border-radius: 9px; }
+
+/* ---------- skills and background activity ---------- */
+.skill-grid { grid-template-columns: 1fr; gap: 7px; padding: 12px; }
+.skill-btn {
+  position: relative; padding: 10px 30px 10px 12px; text-align: left;
+  border-radius: 9px; border-color: var(--pf-line); background: var(--pf-bg-panel);
+  color: var(--pf-text-secondary); font-size: 11px; font-weight: 500;
+}
+.skill-btn::after { content: "›"; position: absolute; right: 12px; top: 7px; font-size: 17px; color: var(--pf-text-ghost); }
+.skill-btn:hover { background: var(--pf-accent-dim); border-color: transparent; color: var(--pf-accent); }
+.skill-btn:hover::after { color: var(--pf-accent); }
+.skillsbar > .head.mt16 { margin-top: 0; min-height: 50px; border-top: 1px solid var(--pf-line); }
+#wd-note { padding: 12px 14px 4px; font-size: 10px; }
+.wd-events { padding: 10px 12px; }
+.wd-item { font-size: 10px; border-radius: 7px; }
+
+/* ---------- make the other pages belong to the same product ---------- */
+.kpi, .modelcard, .scene, .kv, .toplist, .audit, .logbox {
+  border-color: var(--pf-line); border-radius: 12px;
+}
+.kpi { background: var(--pf-bg-panel); box-shadow: var(--pf-shadow-1); }
+footer { background: var(--pf-bg-panel); border-top: 1px solid var(--pf-line); }
+
+@media (max-width: 1180px) {
+  .workbench { grid-template-columns: 190px minmax(340px, 1fr); }
+  .skillsbar { display: none; }
+  .gauges { display: none; }
+}
+@media (max-width: 840px) {
+  body { grid-template-columns: 68px minmax(0, 1fr); }
+  nav .navbtn span.lbl, nav .foot, nav .gtoggle span { display: none; }
+  .workbench { grid-template-columns: 1fr; }
+  .sessbar { display: none; }
+  .brand .sub, .wb-online { display: none; }
+  main { padding: 18px; }
+}

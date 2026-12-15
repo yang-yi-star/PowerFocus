@@ -1,0 +1,62 @@
+{
+  "generated_at": "2026-12-16T01:13:16",
+  "model": "Qwen3-8B",
+  "prompt": "用五句话说明显存带宽对推理吞吐的影响，每句都要完整，不要举例。",
+  "max_tokens": 256,
+  "rounds": 6,
+  "warmup": 1,
+  "base": {
+    "ngl": 99,
+    "ctx": 8192,
+    "flash_attn": "on",
+    "cache_k": "q8_0",
+    "cache_v": "f16",
+    "threads": 16,
+    "threads_batch": 8
+  },
+  "restored_to_base": true,
+  "results": [
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 2.89,
+      "gpu_used_mb": 997,
+      "median_tok_s": 2.01,
+      "min_tok_s": 2.01,
+      "max_tok_s": 2.01,
+      "spread_pct": 0.0,
+      "rounds_done": 1,
+      "clk_med_max": 2797,
+      "pw_med_max": 96.0,
+      "rows": [
+        {
+          "tok_s": 2.01,
+          "wall_s": 126.64,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 30.39,
+          "source": "timings",
+          "round": 1,
+          "gpu": {
+            "clk_max": 2797,
+            "clk_med": 2782,
+            "mem_clk_max": 12001,
+            "pw_max": 96.0,
+            "pw_med": 48.4,
+            "vram_min": 6182,
+            "vram_max": 7638,
+            "n": 247
+          }
+        }
+      ]
+    }
+  ]
+}

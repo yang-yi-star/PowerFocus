@@ -1,0 +1,7 @@
+Tabler Core 1.8.2
+Source: https://www.npmjs.com/package/@tabler/core/v/1.8.2
+Registry artifact: https://registry.npmjs.org/@tabler/core/-/core-1.8.2.tgz
+Downloaded: 2026-12-14
+License declared by npm package.json: MIT
+Author declared by package.json: codecalm
+Only dist/css/tabler.min.css is redistributed here. No bundled third-party plugins are used.

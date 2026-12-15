@@ -1,0 +1,19 @@
+{
+  "at": "2026-12-16T02:03:38",
+  "base": "D:\\temp\\pf-accept-yppgz_jk",
+  "checks": {
+    "zip_has_exe": true,
+    "started_in_60s": false,
+    "health": null,
+    "new_ports": [],
+    "app_logs": [
+      "D:\\temp\\pf-accept-yppgz_jk\\localappdata\\PowerFocus\\v0.10\\logs\\desktop.log"
+    ]
+  },
+  "ready_sec": 62.0,
+  "app_log_tail": [
+    "2026-12-16 02:03:46 已有实例在运行，退出"
+  ],
+  "error": "干净环境启动失败，60 秒内没有健康接口",
+  "verdict": "FAIL"
+}

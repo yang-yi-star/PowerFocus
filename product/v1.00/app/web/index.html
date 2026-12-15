@@ -7,17 +7,19 @@
 <meta name="pf-token" content="__PF_TOKEN_VALUE__">
 <title>电脑算力调度中心</title>
 <script src="/static/theme-init.js"></script>
+<link rel="stylesheet" href="/static/vendor/tabler/tabler.min.css">
 <link rel="stylesheet" href="/static/design-tokens.css">
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/tabler-theme.css">
 </head>
 <body>
 
 <header>
   <div class="brand">
-    <div class="logo"></div>
+    <div class="logo"><span></span><span></span><span></span></div>
     <div>
-      <h1>电脑算力调度中心</h1>
-      <span class="sub">POWERFOCUS CONSOLE</span>
+      <h1>PowerFocus</h1>
+      <span class="sub">电脑算力调度中心</span>
     </div>
   </div>
 
@@ -76,9 +78,22 @@
 <main>
   <!-- ================= 对话（智能体主入口） ================= -->
   <section class="view active" data-view="chat">
-    <div class="chatwrap">
+    <div class="wb-title">
+      <div>
+        <div class="eyebrow">LOCAL AI WORKSPACE</div>
+        <h2>智能体工作台</h2>
+        <p>告诉它目标，剩下的交给本机智能体。</p>
+      </div>
+      <div class="wb-online"><span></span>本机服务已连接</div>
+    </div>
+    <div class="workbench">
+      <aside class="panel sessbar">
+        <div class="head"><span class="panel-title">会话</span><span class="sp"></span><button class="new-chat" id="sess-new"><span>＋</span>新建对话</button></div>
+        <div class="sess-list" id="sess-list"></div>
+      </aside>
+
       <div class="panel chatpanel">
-        <div class="head">智能体<span class="sp"></span>
+        <div class="head"><span class="agent-avatar">P</span><div class="agent-heading"><span class="panel-title">PowerFocus 智能体</span><small>本地执行 · 全程留痕</small></div><span class="sp"></span>
           <label class="autonomy" title="开启后，智能体可以自己执行清理内存、切电源方案、聚焦进程这类可逆动作">
             <input type="checkbox" id="agent-autonomy" checked>
             <span>自主执行</span>
@@ -93,12 +108,25 @@
           </select>
         </div>
         <div class="hint" id="agent-note">智能体直接读本机数据并执行可逆动作（清理内存、切电源方案、聚焦进程、启停模型服务），每一步都会记进审计；破坏性动作不在它的能力范围里。</div>
-        <div class="chat-list" id="chat-list"><div class="chat-empty" id="chat-empty">说一句你要做什么，比如“游戏有点卡”“帮我腾点内存”。</div></div>
+        <div class="chat-list" id="chat-list"><div class="chat-empty" id="chat-empty"><div class="ce-title">说一句你要做什么，它自己看数据、自己动手。</div><div class="ce-sub">可逆动作直接执行并记审计；破坏性动作不在它能力里。</div><div class="chips"><button class="chip" data-prompt="游戏有点卡">游戏有点卡</button><button class="chip" data-prompt="帮我腾点内存">帮我腾点内存</button><button class="chip" data-prompt="现在机器什么状态">现在机器什么状态</button></div></div></div>
         <div class="compose">
           <input id="chat-input" placeholder="输入消息，Enter 发送">
           <button class="btn primary" id="chat-send">发送</button>
         </div>
       </div>
+
+      <aside class="panel skillsbar">
+        <div class="head"><span class="panel-title">快捷技能</span><span class="sp"></span><span class="hint">点击执行</span></div>
+        <div class="skill-grid" id="skill-grid"></div>
+        <div class="head mt16">后台巡检<span class="sp"></span>
+          <label class="autonomy" title="只读监控：只在 CPU / 内存持续高位时记一条事件，不动手">
+            <input type="checkbox" id="wd-toggle">
+            <span>开启</span>
+          </label>
+        </div>
+        <div class="hint" id="wd-note">常驻后台读快照，只在异常时记一条事件，不执行任何动作。</div>
+        <div class="wd-events" id="wd-events"></div>
+      </aside>
     </div>
   </section>
 

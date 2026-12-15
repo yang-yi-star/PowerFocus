@@ -1,0 +1,108 @@
+{
+  "at": "2026-12-16T02:31:22",
+  "model": "Qwen3-8B",
+  "draft_model": "D:\\Model_Zone\\Qwen3-0.6B-Q8_0.gguf",
+  "rounds": 5,
+  "tokens": 256,
+  "free_mb_before": 7188,
+  "draft_off": {
+    "variant": "draft_off",
+    "with_draft": false,
+    "rounds": [
+      {
+        "wall": 5.33,
+        "completion_tokens": 256,
+        "tok_per_sec": 47.99,
+        "server_tps": 48.26,
+        "draft_n": null,
+        "draft_n_accepted": null
+      },
+      {
+        "wall": 5.92,
+        "completion_tokens": 256,
+        "tok_per_sec": 43.23,
+        "server_tps": 43.64,
+        "draft_n": null,
+        "draft_n_accepted": null
+      },
+      {
+        "wall": 5.35,
+        "completion_tokens": 256,
+        "tok_per_sec": 47.85,
+        "server_tps": 47.9,
+        "draft_n": null,
+        "draft_n_accepted": null
+      },
+      {
+        "wall": 5.64,
+        "completion_tokens": 256,
+        "tok_per_sec": 45.38,
+        "server_tps": 45.71,
+        "draft_n": null,
+        "draft_n_accepted": null
+      },
+      {
+        "wall": 5.83,
+        "completion_tokens": 256,
+        "tok_per_sec": 43.89,
+        "server_tps": 44.13,
+        "draft_n": null,
+        "draft_n_accepted": null
+      }
+    ],
+    "median_tps": 45.38,
+    "min_tps": 43.23,
+    "max_tps": 47.99,
+    "draft_accept_rate": null
+  },
+  "draft_on": {
+    "variant": "draft_on",
+    "with_draft": true,
+    "rounds": [
+      {
+        "wall": 11.59,
+        "completion_tokens": 256,
+        "tok_per_sec": 22.09,
+        "server_tps": 22.12,
+        "draft_n": 715,
+        "draft_n_accepted": 164
+      },
+      {
+        "wall": 11.69,
+        "completion_tokens": 256,
+        "tok_per_sec": 21.9,
+        "server_tps": 21.95,
+        "draft_n": 715,
+        "draft_n_accepted": 164
+      },
+      {
+        "wall": 11.54,
+        "completion_tokens": 256,
+        "tok_per_sec": 22.17,
+        "server_tps": 22.22,
+        "draft_n": 715,
+        "draft_n_accepted": 164
+      },
+      {
+        "wall": 11.71,
+        "completion_tokens": 256,
+        "tok_per_sec": 21.86,
+        "server_tps": 21.89,
+        "draft_n": 715,
+        "draft_n_accepted": 164
+      },
+      {
+        "wall": 12.01,
+        "completion_tokens": 256,
+        "tok_per_sec": 21.32,
+        "server_tps": 21.32,
+        "draft_n": 715,
+        "draft_n_accepted": 164
+      }
+    ],
+    "median_tps": 21.9,
+    "min_tps": 21.32,
+    "max_tps": 22.17,
+    "draft_accept_rate": 0.229
+  }
+}

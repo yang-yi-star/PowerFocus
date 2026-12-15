@@ -1,0 +1,59 @@
+{
+  "generated_at": "2026-12-16T00:53:37",
+  "model": "Qwen3-8B",
+  "prompt": "用五句话说明显存带宽对推理吞吐的影响，每句都要完整，不要举例。",
+  "max_tokens": 256,
+  "rounds": 2,
+  "warmup": 1,
+  "base": {
+    "ngl": 99,
+    "ctx": 8192,
+    "flash_attn": "on",
+    "cache_k": "q8_0",
+    "cache_v": "f16",
+    "threads": 16,
+    "threads_batch": 8
+  },
+  "restored_to_base": true,
+  "results": [
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 2.74,
+      "gpu_used_mb": 6613,
+      "median_tok_s": 36.86,
+      "min_tok_s": 36.82,
+      "max_tok_s": 36.91,
+      "spread_pct": 0.24,
+      "rounds_done": 2,
+      "rows": [
+        {
+          "tok_s": 36.91,
+          "wall_s": 6.98,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 32.64,
+          "source": "timings",
+          "round": 1
+        },
+        {
+          "tok_s": 36.82,
+          "wall_s": 6.98,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 34.1,
+          "source": "timings",
+          "round": 2
+        }
+      ]
+    }
+  ]
+}

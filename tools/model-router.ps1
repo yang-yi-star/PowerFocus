@@ -375,6 +375,9 @@ function Start-Router {
     # 投机解码：draft 模型常驻在显存里，用它的 token 去"猜"大模型的输出
     if ($DraftModel) {
         if (-not (Test-Path -LiteralPath $DraftModel)) { throw "draft 模型不存在: $DraftModel" }
+        # build 12032 起投机解码要显式选类型，只给 --spec-draft-model 不会生效
+        # （实测：timings 里 draft_n 为 null，等于白配参数）
+        $srvArgs += @('--spec-type', 'draft-simple')
         $srvArgs += @('--spec-draft-model', $DraftModel)
         if ($DraftNMax -gt 0) { $srvArgs += @('--spec-draft-n-max', "$DraftNMax") }
         if ($DraftNgl -ge 0) { $srvArgs += @('--spec-draft-ngl', "$DraftNgl") }

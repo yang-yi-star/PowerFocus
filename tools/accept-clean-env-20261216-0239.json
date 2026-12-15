@@ -1,0 +1,47 @@
+{
+  "at": "2026-12-16T02:38:15",
+  "base": "D:\\temp\\pf-accept-1fzrqm9z",
+  "checks": {
+    "cleared_previous_instances": true,
+    "zip_has_exe": true,
+    "started_in_60s": true,
+    "health": {
+      "app": "ok",
+      "name": "电脑算力调度中心",
+      "version": "v0.16.0",
+      "slot": "v1.00",
+      "kernel_version": "v0.13",
+      "kernel_alive": false,
+      "ready": false,
+      "frozen": true,
+      "port": 18082
+    },
+    "health_after_kernel": {
+      "app": "ok",
+      "name": "电脑算力调度中心",
+      "version": "v0.16.0",
+      "slot": "v1.00",
+      "kernel_version": "v0.13",
+      "kernel_alive": true,
+      "ready": true,
+      "frozen": true,
+      "port": 18082
+    },
+    "running_from_clean_dir": true,
+    "pids": [
+      35560,
+      46636
+    ],
+    "mcp_server_found": true,
+    "mcp_tools": 25,
+    "no_leftover_process": false,
+    "port_released": false,
+    "cleanup_removed_dir": false,
+    "no_new_scheduled_task": true,
+    "no_new_run_key": true
+  },
+  "ready_sec": 6.9,
+  "kernel_ready_sec": 11.4,
+  "boot_exit_code": -1,
+  "verdict": "FAIL"
+}

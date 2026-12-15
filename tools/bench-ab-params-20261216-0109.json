@@ -1,0 +1,317 @@
+{
+  "generated_at": "2026-12-16T01:09:51",
+  "model": "Qwen3-8B",
+  "prompt": "用五句话说明显存带宽对推理吞吐的影响，每句都要完整，不要举例。",
+  "max_tokens": 256,
+  "rounds": 4,
+  "warmup": 1,
+  "base": {
+    "ngl": 99,
+    "ctx": 8192,
+    "flash_attn": "on",
+    "cache_k": "q8_0",
+    "cache_v": "f16",
+    "threads": 16,
+    "threads_batch": 8
+  },
+  "restored_to_base": true,
+  "results": [
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 2.76,
+      "gpu_used_mb": 6629,
+      "median_tok_s": 36.03,
+      "min_tok_s": 35.8,
+      "max_tok_s": 36.17,
+      "spread_pct": 1.03,
+      "rounds_done": 4,
+      "clk_med_max": 2737,
+      "pw_med_max": 98.2,
+      "rows": [
+        {
+          "tok_s": 36.17,
+          "wall_s": 7.1,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 33.16,
+          "source": "timings",
+          "round": 1,
+          "gpu": {
+            "clk_max": 2752,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.0,
+            "pw_med": 96.7,
+            "vram_min": 6615,
+            "vram_max": 6615,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.06,
+          "wall_s": 7.14,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 33.43,
+          "source": "timings",
+          "round": 2,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 97.9,
+            "pw_med": 97.2,
+            "vram_min": 6615,
+            "vram_max": 6615,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 35.99,
+          "wall_s": 7.64,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 31.6,
+          "source": "timings",
+          "round": 3,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.3,
+            "pw_med": 97.7,
+            "vram_min": 6615,
+            "vram_max": 6615,
+            "n": 17
+          }
+        },
+        {
+          "tok_s": 35.8,
+          "wall_s": 7.19,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 27.58,
+          "source": "timings",
+          "round": 4,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 12001,
+            "pw_max": 101.0,
+            "pw_med": 98.2,
+            "vram_min": 6615,
+            "vram_max": 6671,
+            "n": 16
+          }
+        }
+      ]
+    },
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 2.82,
+      "gpu_used_mb": 6609,
+      "median_tok_s": 36.81,
+      "min_tok_s": 36.78,
+      "max_tok_s": 36.84,
+      "spread_pct": 0.16,
+      "rounds_done": 4,
+      "clk_med_max": 2745,
+      "pw_med_max": 98.0,
+      "rows": [
+        {
+          "tok_s": 36.81,
+          "wall_s": 7.0,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 32.0,
+          "source": "timings",
+          "round": 1,
+          "gpu": {
+            "clk_max": 2745,
+            "clk_med": 2745,
+            "mem_clk_max": 11001,
+            "pw_max": 97.7,
+            "pw_med": 97.2,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.78,
+          "wall_s": 7.0,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 32.69,
+          "source": "timings",
+          "round": 2,
+          "gpu": {
+            "clk_max": 2745,
+            "clk_med": 2745,
+            "mem_clk_max": 11001,
+            "pw_max": 97.8,
+            "pw_med": 97.6,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.84,
+          "wall_s": 6.99,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 34.37,
+          "source": "timings",
+          "round": 3,
+          "gpu": {
+            "clk_max": 2745,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.3,
+            "pw_med": 97.9,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.82,
+          "wall_s": 6.96,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 32.22,
+          "source": "timings",
+          "round": 4,
+          "gpu": {
+            "clk_max": 2745,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.3,
+            "pw_med": 97.8,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 15
+          }
+        }
+      ]
+    },
+    {
+      "variant": "base",
+      "params": {
+        "ngl": 99,
+        "ctx": 8192,
+        "flash_attn": "on",
+        "cache_k": "q8_0",
+        "cache_v": "f16",
+        "threads": 16,
+        "threads_batch": 8
+      },
+      "warmup_sec": 2.96,
+      "gpu_used_mb": 6609,
+      "median_tok_s": 36.2,
+      "min_tok_s": 36.1,
+      "max_tok_s": 36.28,
+      "spread_pct": 0.5,
+      "rounds_done": 4,
+      "clk_med_max": 2737,
+      "pw_med_max": 98.2,
+      "rows": [
+        {
+          "tok_s": 36.1,
+          "wall_s": 7.11,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 34.91,
+          "source": "timings",
+          "round": 1,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.8,
+            "pw_med": 97.3,
+            "vram_min": 6609,
+            "vram_max": 6642,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.28,
+          "wall_s": 7.09,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 31.91,
+          "source": "timings",
+          "round": 2,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.0,
+            "pw_med": 97.8,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.24,
+          "wall_s": 7.11,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 30.51,
+          "source": "timings",
+          "round": 3,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.2,
+            "pw_med": 97.8,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        },
+        {
+          "tok_s": 36.17,
+          "wall_s": 7.1,
+          "completion_tokens": 256,
+          "prompt_tokens": 30,
+          "prompt_per_s": 30.21,
+          "source": "timings",
+          "round": 4,
+          "gpu": {
+            "clk_max": 2737,
+            "clk_med": 2737,
+            "mem_clk_max": 11001,
+            "pw_max": 98.3,
+            "pw_med": 97.8,
+            "vram_min": 6609,
+            "vram_max": 6609,
+            "n": 16
+          }
+        }
+      ]
+    }
+  ]
+}

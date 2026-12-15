@@ -105,7 +105,7 @@ def test_actions_exist_in_whitelist():
 # ---------------------------------------------------------------- 执行语义
 
 def test_model_load_injects_start_router():
-    resp, fake = confirm_and_run("pf_model_load", {"model": "Qwen3-8B", "port": 8081})
+    resp, fake = confirm_and_run("pf_model_load", {"model": "Qwen3-8B", "port": 8081, "warm": False})
     assert payload_of(resp)["ok"] is True
     cmd = fake.calls[0][0]
     assert cmd["action"] == "start_router"
@@ -140,13 +140,13 @@ def test_scene_missing_fails_before_kernel():
 def test_model_tools_denied_without_allow_write():
     pol = server.Policy(root=str(ROOT), port=19999, allow_write=False)
     rt = make_runtime(allow_write=False)
-    resp = server.execute_tool(1, server.TOOL_BY_NAME["pf_model_load"], {"model": "x"}, pol, rt)
+    resp = server.execute_tool(1, server.TOOL_BY_NAME["pf_model_load"], {"model": "x", "warm": False}, pol, rt)
     data = payload_of(resp)
     assert data["ok"] is False and "未启用" in data["error"]
 
 
 def test_model_load_propagates_kernel_failure():
-    resp, _ = confirm_and_run("pf_model_load", {"model": "不存在的模型"},
+    resp, _ = confirm_and_run("pf_model_load", {"model": "不存在的模型", "warm": False},
                               replies=(False, "ERROR: 未知模型 preset"))
     data = payload_of(resp)
     assert data["ok"] is False and "未知模型" in data["error"]
@@ -154,9 +154,90 @@ def test_model_load_propagates_kernel_failure():
 
 def test_no_leftover_action_key_when_caller_sends_one():
     # 调用方误传 action 时，映射必须覆盖它，不能让 AI 把 load 变成别的动作
-    resp, fake = confirm_and_run("pf_model_load", {"action": "kill_process", "model": "m"})
+    resp, fake = confirm_and_run("pf_model_load", {"action": "kill_process", "model": "m", "warm": False})
     assert payload_of(resp)["ok"] is True
     assert fake.calls[0][0]["action"] == "start_router"
+
+
+# ---------------------------------------------------------------- 预热（warm）
+
+def test_warm_makes_load_report_resident(monkeypatch):
+    """warm=true 时加载要报告"模型真的进显存了"，而不是只说 router 起来了。"""
+    pol = server.Policy(root=str(ROOT), port=19999, allow_write=True)
+    rt = make_runtime()
+    rt._direct = FakeKernel()
+    monkeypatch.setattr(server, "_probe_model_servers",
+                        lambda root, timeout=2.5: [(8081, ["Qwen3-8B"])])
+    seen = []
+
+    def _http(host, port, method, path, body=None, headers=None, timeout=8.0):
+        seen.append(body)
+        return 200, {"choices": [{"message": {"content": "好"}}]}, ""
+    monkeypatch.setattr(server, "_http_json", _http)
+
+    t = server.TOOL_BY_NAME["pf_model_load"]
+    first = server.execute_tool(1, t, {"model": "Qwen3-8B", "port": 8081}, pol, rt)
+    nonce = first["result"]["confirm"]["nonce"]
+    data = payload_of(server.execute_tool(
+        1, t, {"model": "Qwen3-8B", "port": 8081, "_mcp_confirm": nonce}, pol, rt))
+    assert data["ok"] is True
+    assert data["resident"] is True
+    assert data["warmup_sec"] >= 0
+    assert data["endpoint"] == "http://127.0.0.1:8081/v1"
+    assert seen and seen[0]["max_tokens"] == 1, "预热只该生成 1 个 token"
+
+
+def test_warm_false_skips_the_extra_request(monkeypatch):
+    pol = server.Policy(root=str(ROOT), port=19999, allow_write=True)
+    rt = make_runtime()
+    rt._direct = FakeKernel()
+    monkeypatch.setattr(server, "_probe_model_servers",
+                        lambda root, timeout=2.5: [(8081, ["M"])])
+    seen = []
+    monkeypatch.setattr(server, "_http_json",
+                        lambda *a, **k: seen.append(1) or (200, {}, ""))
+    t = server.TOOL_BY_NAME["pf_model_load"]
+    first = server.execute_tool(1, t, {"port": 8081, "warm": False}, pol, rt)
+    nonce = first["result"]["confirm"]["nonce"]
+    data = payload_of(server.execute_tool(
+        1, t, {"port": 8081, "warm": False, "_mcp_confirm": nonce}, pol, rt))
+    assert data["ok"] is True
+    assert "resident" not in data
+    assert seen == []
+
+
+def test_warm_failure_does_not_fail_the_load(monkeypatch):
+    """预热失败不该让 load 整体报错，但要如实带上错误，让调用方知道"能用但没热"。"""
+    pol = server.Policy(root=str(ROOT), port=19999, allow_write=True)
+    rt = make_runtime()
+    rt._direct = FakeKernel()
+    monkeypatch.setattr(server, "_probe_model_servers",
+                        lambda root, timeout=2.5: [(8081, ["M"])])
+    monkeypatch.setattr(server, "_http_json",
+                        lambda *a, **k: (500, None, "CUDA out of memory"))
+    t = server.TOOL_BY_NAME["pf_model_load"]
+    first = server.execute_tool(1, t, {"port": 8081}, pol, rt)
+    nonce = first["result"]["confirm"]["nonce"]
+    data = payload_of(server.execute_tool(
+        1, t, {"port": 8081, "_mcp_confirm": nonce}, pol, rt))
+    assert data["ok"] is True
+    assert data["resident"] is False
+    assert "out of memory" in data["warmup_error"]
+
+
+def test_warm_when_port_not_yet_listing(monkeypatch):
+    pol = server.Policy(root=str(ROOT), port=19999, allow_write=True)
+    rt = make_runtime()
+    rt._direct = FakeKernel()
+    monkeypatch.setattr(server, "_probe_model_servers", lambda root, timeout=2.5: [])
+    t = server.TOOL_BY_NAME["pf_model_load"]
+    first = server.execute_tool(1, t, {"port": 8081}, pol, rt)
+    nonce = first["result"]["confirm"]["nonce"]
+    data = payload_of(server.execute_tool(
+        1, t, {"port": 8081, "_mcp_confirm": nonce}, pol, rt))
+    assert data["ok"] is True
+    assert data["resident"] is False
+    assert "还没列出模型" in data["warmup_error"]
 
 
 if __name__ == "__main__":

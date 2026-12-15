@@ -17,6 +17,31 @@
 
 ## [Unreleased]
 
+### 新增：pf_chat（本地）在 MCP 内直连 + pf_bench 性能基准
+
+- `pf_chat` 的 `target=local` 改由 MCP 自己完成：探测本机哪个端口真在服务模型
+  （带 `.model_key` 校验 `/v1/models`），然后直连 `/v1/chat/completions`。
+  **不再依赖桌面应用的端口配置**——应用里 `LLAMA_BASE` 缺省指 8080，而 8080
+  这台机器上被 DeepSeek Harness 占着，走应用层会打错目标。
+- `pf_chat` 新增 `port` / `model` / `max_tokens` / `temperature`；正文被思考挤空时
+  回 `hint` 提示加大 `max_tokens`，不再让调用方以为推理失败。
+- 新增 `pf_bench`：同一 prompt 跑 1~10 轮，量 tokens/s、耗时、prompt/completion token。
+  这是"性能调到极致"的度量工具——改完 gpu layers / ctx / batch 用它前后对比。
+  - 先热身一轮，**冷启动单独记 `cold_start_sec`**。踩过的坑：不分离会把
+    llama.cpp 的懒加载算进吞吐，同一模型测出 1.75 tok/s，而热态其实 36~48 tok/s。
+  - 某轮耗时超过中位数 3 倍，标 `suspect_reload`（几乎一定是模型被驱逐重载），
+    不让这种数字被悄悄平均掉。
+
+### 新增：pf_model_load 的 warm（模型真正进显存才算加载完）
+
+llama.cpp router 是懒加载：拉起 router 只要 3~4 秒，模型权重等第一次请求才读进显存。
+`pf_model_load` 因此补一次 `max_tokens=1` 的预热请求：
+
+- `warm` 缺省 `true`，返回 `resident` / `warmup_sec`；预热失败不把整个 load 判成失败，
+  而是带 `warmup_error` 如实说明"能用但没热"。
+- 实测（RTX 5060 8GB / Qwen3-8B Q4_K_M）：`start_router` 3.9s → 预热 8.8s，
+  `pf_model_load(warm=true)` 端到端 12.7s；之后热态 **36~48 tok/s**。
+
 ### MCP：模型生命周期与场景的语义化工具（AI 不点界面即可加载/卸载模型）
 
 补齐"完全 MCP 形态"里最关键的缺口：此前 20 个工具能查状态、能调优先级、能管规则，

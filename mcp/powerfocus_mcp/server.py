@@ -129,13 +129,20 @@ TOOLS: tuple[Tool, ...] = (
              "model": {"type": "string", "description": "可选模型名"},
              **_CONFIRM_PROP,
          })),
-    Tool("pf_chat", "通过已配置的云端或本地模型发起一次对话。会消耗模型资源/额度，必须确认。",
+    Tool("pf_chat", "通过已配置的云端或本地模型发起一次对话。会消耗模型资源/额度，必须确认。"
+         "target=local 时 MCP 自己探测本机在服务的模型端口并直连，不依赖桌面应用的端口配置。",
          "POST", "/api/chat", risk="write",
          schema=_obj({
              "target": {"type": "string", "enum": ["cloud", "local"]},
              "messages": {"type": "array", "items": {"type": "object"},
                           "description": "OpenAI 兼容 messages 数组"},
              "stream": {"type": "boolean"},
+             "port": {"type": "integer",
+                      "description": "target=local 时可指定模型端口；不填则自动探测"},
+             "model": {"type": "string", "description": "target=local 时可指定模型名，缺省用该端口第一个"},
+             "max_tokens": {"type": "integer", "description": "缺省 512"},
+             "temperature": {"type": "number", "description": "缺省 0.6"},
+             "_timeout": {"type": "number", "description": "本地推理超时秒数，缺省 180"},
              **_CONFIRM_PROP,
          }, ("messages",))),
 
@@ -213,6 +220,9 @@ TOOLS: tuple[Tool, ...] = (
              "port": {"type": "integer", "description": "推理服务端口，缺省 8081"},
              "timeout_sec": {"type": "integer",
                              "description": "内核等待模型就绪的秒数，缺省 180；显存小、模型大就给足"},
+             "warm": {"type": "boolean",
+                      "description": "缺省 true：拉起 router 后再发一次极短请求，把模型真正读进显存。"
+                                     "关掉则只起 router，第一次推理会自己等十几秒"},
              "_timeout": {"type": "number", "description": "本次调用超时秒数，缺省 300"},
              **_CONFIRM_PROP,
          })),
@@ -231,6 +241,22 @@ TOOLS: tuple[Tool, ...] = (
              "_timeout": {"type": "number", "description": "超时秒数，缺省 90"},
              **_CONFIRM_PROP,
          }, ("scene",))),
+    Tool("pf_bench",
+         "本机模型推理基准：同一 prompt 跑 N 轮，量 tokens/s 与耗时。"
+         "调完推理参数（gpu layers / ctx / batch）用它前后对比，才知道是不是真快了。"
+         "会真跑推理、耗时数秒到数十秒，必须确认。",
+         "POST", "/api/bench", risk="write",
+         schema=_obj({
+             "port": {"type": "integer", "description": "模型端口；不填自动探测"},
+             "model": {"type": "string", "description": "模型名；不填用该端口第一个"},
+             "prompt": {"type": "string", "description": "缺省用固定短句，便于横向对比"},
+             "runs": {"type": "integer", "description": "轮数 1~10，缺省 3"},
+             "max_tokens": {"type": "integer", "description": "每轮生成上限，缺省 128"},
+             "warmup": {"type": "boolean",
+                        "description": "是否先热身一轮（缺省 true）。关掉会把冷启动混进吞吐"},
+             "_timeout": {"type": "number", "description": "单轮超时秒数，缺省 240"},
+             **_CONFIRM_PROP,
+         })),
 )
 
 TOOL_BY_NAME = {t.name: t for t in TOOLS}
@@ -839,7 +865,12 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
         # 规则/模型/场景一律直连内核：这些能力本身跑在内核里，应用层只是转发器，
         # 而转发器的白名单是编译进 exe 的（改源码不重启/不重打包不生效）。
         # 实测：应用在跑时走 HTTP 会被 exe 内旧白名单拦成 400，直连不受影响。
-        if t.name in _DIRECT_ACTION:
+        if t.name == "pf_chat" and str((payload or {}).get("target") or "") == "local":
+            # 本地推理由 MCP 自己做：探测端口 + 直连 /v1，不走应用层的 /api/chat
+            data = _execute_local_chat(msg_id, payload or {}, rt.policy)
+        elif t.name == "pf_bench":
+            data = _execute_bench(msg_id, payload or {}, rt.policy)
+        elif t.name in _DIRECT_ACTION:
             _p = dict(payload or {})
             _act = _DIRECT_ACTION[t.name]
             if _act:
@@ -857,6 +888,15 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
                 data["api_key_file"] = str(Path(rt.policy.root or ".") / ".model_key")
                 data["next"] = ("对话直接用 pf_chat(target=local)；"
                                 "raw HTTP 需带 Authorization: Bearer <api_key_file 内容>")
+                # router 是懒加载的，不预热的话第一次推理要自己等十几秒
+                if (payload or {}).get("warm", True):
+                    _wr = _warm_model(direct_bus.resolve_root(rt.policy.root) or rt.policy.root,
+                                      _pn, (payload or {}).get("model"), timeout=_to)
+                    data["resident"] = _wr.get("resident", False)
+                    if "warmup_sec" in _wr:
+                        data["warmup_sec"] = _wr["warmup_sec"]
+                    if _wr.get("error"):
+                        data["warmup_error"] = _wr["error"]
         else:
             data = rt.api(t.http_method, t.path, payload=payload, query=query or None)
         is_error = bool(data.get("__http_error__")) or (isinstance(data, dict) and data.get("ok") is False)
@@ -1072,6 +1112,270 @@ def _takeover_release(msg_id: Any, args: dict, rt: Runtime) -> dict:
         "guard_stopped": any(r["action"] == "mem_guard" and r["status"] == "ok" for r in reverted),
         "restored_baseline": baseline,
     })
+
+
+_LOCAL_CHAT_PORTS = (18090, 8081, 8080, 18091, 8082)
+
+
+def _http_json(host: str, port: int, method: str, path: str, body: dict | None = None,
+               headers: dict | None = None, timeout: float = 8.0):
+    """极简 HTTP 调用：只用标准库，返回 (status, json_or_None, raw_text)。"""
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        hdrs = {"Content-Type": "application/json"}
+        if headers:
+            hdrs.update(headers)
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        conn.request(method, path, body=data, headers=hdrs)
+        r = conn.getresponse()
+        raw = r.read().decode("utf-8", "replace")
+        try:
+            js = json.loads(raw)
+        except ValueError:
+            js = None
+        return r.status, js, raw
+    finally:
+        conn.close()
+
+
+def _read_model_key(root) -> str:
+    try:
+        return (Path(root) / ".model_key").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _probe_model_servers(root, timeout: float = 2.5) -> list:
+    """找出本机真正在服务模型的端口：必须带 key 还能列出模型才算数。
+
+    为什么要探测而不是读配置：端口散在内核 LlamaPort（缺省 8080）、应用
+    LLAMA_BASE（缺省 8080）、pf --port 三处，而 8080 这台机器上被 DeepSeek
+    Harness 占着。AI 没法点界面改配置，只能按"谁能真的列出模型"来判断。
+    """
+    key = _read_model_key(root)
+    hdr = {"Authorization": "Bearer " + key} if key else {}
+    found = []
+    for port in _LOCAL_CHAT_PORTS:
+        try:
+            st, js, _ = _http_json("127.0.0.1", port, "GET", "/v1/models",
+                                   headers=hdr, timeout=timeout)
+        except OSError:
+            continue
+        if st != 200 or not isinstance(js, dict):
+            continue
+        ids = [m.get("id") for m in (js.get("data") or []) if isinstance(m, dict) and m.get("id")]
+        if ids:
+            found.append((port, ids))
+    return found
+
+
+def _execute_local_chat(msg_id: Any, payload: dict, policy: Policy) -> dict:
+    """本地推理：MCP 自己找模型端口并直连，不经过桌面应用。
+
+    这样即使应用没开、或应用的 LOCAL 配置指错端口，AI 仍然能推理——
+    "完全 MCP 形态"要求的是不依赖界面，那就不能把最后一跳交给界面配置。
+    """
+    root = direct_bus.resolve_root(policy.root) or policy.root or "."
+    want_port = payload.get("port")
+    cands = _probe_model_servers(root)
+    if want_port:
+        hit = [c for c in cands if c[0] == int(want_port)]
+        if not hit:
+            # 指定的端口没在服务：别静默换端口，调用方会以为用的是自己想的那台
+            return {"ok": False, "channel": "mcp-local",
+                    "error": "端口 %s 上没有可用的模型服务（/v1/models 未返回模型）。"
+                             "本机在服务的端口：%s" % (want_port, [c[0] for c in cands] or "无")}
+        cands = hit
+    if not cands:
+        return {"ok": False, "channel": "mcp-local",
+                "error": "本机没有可用的本地模型服务。先调 pf_model_load 加载一个模型"
+                         "（缺省端口 8081），再回来对话。",
+                "probed_ports": list(_LOCAL_CHAT_PORTS)}
+
+    port, ids = cands[0]
+    model = payload.get("model") or ids[0]
+    if model not in ids:
+        model = ids[0]
+    key = _read_model_key(root)
+    hdr = {"Authorization": "Bearer " + key} if key else {}
+    body = {
+        "model": model,
+        "messages": payload.get("messages") or [],
+        "temperature": payload.get("temperature", 0.6),
+        "max_tokens": payload.get("max_tokens", 512),
+        "stream": False,          # MCP 通道一次成型，不做流式
+    }
+    try:
+        st, js, raw = _http_json("127.0.0.1", port, "POST", "/v1/chat/completions",
+                                 body=body, headers=hdr, timeout=float(payload.get("_timeout") or 180))
+    except OSError as e:
+        return {"ok": False, "channel": "mcp-local", "port": port, "error": str(e)}
+    if st != 200 or not isinstance(js, dict):
+        return {"ok": False, "channel": "mcp-local", "port": port, "status": st,
+                "error": (raw or "")[:500]}
+    ch = (js.get("choices") or [{}])[0] or {}
+    msg = ch.get("message") or {}
+    content = (msg.get("content") or "").strip()
+    reasoning = (msg.get("reasoning_content") or msg.get("reasoning") or "").strip()
+    out = {
+        "ok": True,
+        "channel": "mcp-local",
+        "port": port,
+        "model": model,
+        "content": content,
+        "reasoning": reasoning,
+        "finish_reason": ch.get("finish_reason"),
+        "usage": js.get("usage") or {},
+        "available_ports": [c[0] for c in cands],
+    }
+    if not content and reasoning:
+        # Qwen3 这类推理模型会把 token 先花在思考上。不提示的话，
+        # 调用方只会看到 content 是空串，误以为推理失败。
+        out["hint"] = ("模型把 token 都花在思考里，正文被挤空。"
+                       "加大 max_tokens（如 1024）就能拿到正文；"
+                       "不需要思考链时可以换非推理模型。")
+    return out
+
+
+def _warm_model(root, port: int, model: str | None = None, timeout: float = 300.0) -> dict:
+    """把模型真正拉进显存。
+
+    llama.cpp router 是懒加载：拉起 router 只要几秒，但第一次推理要等模型
+    读进显存（这台机器 8B 约 17s）。所以 pf_model_load 只说"router 起来了"
+    会让调用方以为随时能用，第一次调用白等十几秒。
+    这里补一次 max_tokens=1 的请求，把"加载完成"变成可验证的事实。
+    """
+    ids = []
+    for p, got in _probe_model_servers(root):
+        if p == port:
+            ids = got
+            break
+    if not ids:
+        return {"resident": False, "error": "端口 %d 还没列出模型" % port}
+    use = model if (model and model in ids) else ids[0]
+    key = _read_model_key(root)
+    hdr = {"Authorization": "Bearer " + key} if key else {}
+    t0 = time.perf_counter()
+    try:
+        st, js, raw = _http_json("127.0.0.1", port, "POST", "/v1/chat/completions",
+                                 body={"model": use, "max_tokens": 1, "temperature": 0,
+                                       "messages": [{"role": "user", "content": "好"}],
+                                       "stream": False},
+                                 headers=hdr, timeout=timeout)
+    except OSError as e:
+        return {"resident": False, "error": str(e)}
+    sec = round(time.perf_counter() - t0, 2)
+    if st != 200:
+        return {"resident": False, "warmup_sec": sec,
+                "error": "预热请求 HTTP %s：%s" % (st, (raw or "")[:200])}
+    return {"resident": True, "warmup_sec": sec, "model": use}
+
+
+def _execute_bench(msg_id: Any, payload: dict, policy: Policy) -> dict:
+    """本地推理基准：同一段 prompt 跑 N 轮，量端到端吞吐。
+
+    为什么要有这个工具：说"性能调到极致"得先能量。没有基线，改 gpu layers、
+    ctx、batch 之后只能说"好像快了"，那不叫数据。这里给的是端到端吞吐
+    （completion_tokens / 总耗时，含 prompt 处理），不是纯 decode 速度，
+    横向对比够用，绝对值别拿去做宣传。
+    """
+    root = direct_bus.resolve_root(policy.root) or policy.root or "."
+    cands = _probe_model_servers(root)
+    want = payload.get("port")
+    if want:
+        hit = [c for c in cands if c[0] == int(want)]
+        if not hit:
+            return {"ok": False, "error": "端口 %s 上没有可用的模型服务。先 pf_model_load。"
+                                          % want,
+                    "available_ports": [c[0] for c in cands]}
+        cands = hit
+    if not cands:
+        return {"ok": False, "error": "本机没有可用的本地模型服务。先 pf_model_load（缺省端口 8081）。",
+                "probed_ports": list(_LOCAL_CHAT_PORTS)}
+    port, ids = cands[0]
+    model = payload.get("model") or ids[0]
+    if model not in ids:
+        model = ids[0]
+    key = _read_model_key(root)
+    hdr = {"Authorization": "Bearer " + key} if key else {}
+    prompt = (payload.get("prompt") or
+              "用三句话解释内存带宽对本地大模型推理速度的影响。")
+    runs = max(1, min(int(payload.get("runs") or 3), 10))
+    max_tokens = max(8, min(int(payload.get("max_tokens") or 128), 2048))
+    timeout = float(payload.get("_timeout") or 240)
+
+    results = []
+    cold_sec = None
+
+    def _one(body: dict):
+        t0 = time.perf_counter()
+        st, js, raw = _http_json("127.0.0.1", port, "POST", "/v1/chat/completions",
+                                 body=body, headers=hdr, timeout=timeout)
+        return time.perf_counter() - t0, st, js, raw
+
+    # 先热身：llama.cpp 是懒加载，第一个请求要等模型进显存（实测这台机器
+    # 8B 冷启动约 17s）。不把冷启动单独记账，就会把它算进吞吐——
+    # 实测踩过：同一模型冷启动测出 1.75 tok/s，热态其实 48 tok/s，
+    # 拿错数据去调参只会越调越糟。
+    if payload.get("warmup", True):
+        try:
+            el, st, _, _ = _one({"model": model, "max_tokens": 1, "temperature": 0,
+                                 "messages": [{"role": "user", "content": "好"}],
+                                 "stream": False})
+            if st == 200:
+                cold_sec = round(el, 2)
+        except OSError:
+            pass
+
+    for i in range(runs):
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_tokens, "temperature": 0, "stream": False}
+        try:
+            elapsed, st, js, raw = _one(body)
+        except OSError as e:
+            return {"ok": False, "port": port, "error": "第 %d 轮失败：%s" % (i + 1, e),
+                    "cold_start_sec": cold_sec, "runs_done": results}
+        if st != 200 or not isinstance(js, dict):
+            return {"ok": False, "port": port, "status": st,
+                    "error": "第 %d 轮 HTTP %s：%s" % (i + 1, st, (raw or "")[:300]),
+                    "cold_start_sec": cold_sec, "runs_done": results}
+        u = js.get("usage") or {}
+        comp = int(u.get("completion_tokens") or 0)
+        prm = int(u.get("prompt_tokens") or 0)
+        results.append({
+            "run": i + 1,
+            "sec": round(elapsed, 3),
+            "prompt_tokens": prm,
+            "completion_tokens": comp,
+            "tps": round(comp / elapsed, 2) if elapsed > 0 and comp else 0.0,
+        })
+
+    # 某轮耗时远超其他轮，多半是模型实例被驱逐后又重载了。
+    # 这种数字不能当吞吐用，标出来而不是悄悄平均掉。
+    med_sec = sorted(r["sec"] for r in results)[len(results) // 2]
+    for r in results:
+        r["suspect_reload"] = bool(med_sec > 0 and r["sec"] > med_sec * 3)
+
+    tps = sorted(r["tps"] for r in results)
+    mid = tps[len(tps) // 2]
+    return {
+        "ok": True,
+        "channel": "mcp-local",
+        "port": port,
+        "model": model,
+        "max_tokens": max_tokens,
+        "cold_start_sec": cold_sec,
+        "runs": results,
+        "summary": {
+            "tps_median": mid,
+            "tps_min": tps[0],
+            "tps_max": tps[-1],
+            "sec_median": med_sec,
+        },
+        "note": ("tps = completion_tokens / 端到端耗时（含 prompt 处理），已先热身，"
+                 "冷启动时间单独记在 cold_start_sec。suspect_reload=true 说明该轮"
+                 "疑似模型被驱逐重载，不可当吞吐用。"),
+    }
 
 
 def _execute_rules_list(msg_id: Any, args: dict, policy: Policy, rt: Runtime) -> dict:

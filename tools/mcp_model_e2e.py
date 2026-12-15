@@ -179,6 +179,40 @@ def main():
         except (urllib.error.HTTPError, urllib.error.URLError, OSError) as e:
             check("模型返回了内容", False, e)
 
+        print("[6.6] 用 MCP 的 pf_chat 让模型说话（不碰应用层 /api/chat）")
+        text, data = call(proc, "pf_chat", {
+            "target": "local", "port": PORT, "max_tokens": 64,
+            "messages": [{"role": "user", "content": "只回答两个字：在线"}],
+        })
+        nonce = grab_nonce(text, data)
+        check("对话要求确认", bool(nonce), text[:160])
+        if nonce:
+            text, data = call(proc, "pf_chat", {
+                "target": "local", "port": PORT, "max_tokens": 64,
+                "messages": [{"role": "user", "content": "只回答两个字：在线"}],
+                "_timeout": 180, "_mcp_confirm": nonce,
+            })
+            say = (data.get("content") or data.get("reasoning") or "").strip()
+            check("pf_chat 拿到模型输出", data.get("ok") is True and bool(say), text[:300])
+            check("走的是 MCP 直连通道", data.get("channel") == "mcp-local", data.get("channel"))
+            print("        模型说：%s" % say[:80].replace("\n", " "))
+            print("        token：%s" % (data.get("usage") or {}))
+
+        print("[6.7] pf_bench 量吞吐（性能对比的基线）")
+        text, data = call(proc, "pf_bench", {"port": PORT, "runs": 2, "max_tokens": 96})
+        nonce = grab_nonce(text, data)
+        if nonce:
+            text, data = call(proc, "pf_bench", {"port": PORT, "runs": 2, "max_tokens": 96,
+                                                "_timeout": 240, "_mcp_confirm": nonce})
+            s = data.get("summary") or {}
+            check("基准跑出结果", data.get("ok") is True and s.get("tps_median", 0) > 0, text[:300])
+            for r in data.get("runs") or []:
+                print("        第%d轮 %.2fs 生成 %d tok -> %.2f tok/s"
+                      % (r["run"], r["sec"], r["completion_tokens"], r["tps"]))
+            if s:
+                print("        中位 %.2f tok/s（%.2fs/轮）"
+                      % (s.get("tps_median", 0), s.get("sec_median", 0)))
+
         print("[7] pf_model_unload")
         text, data = call(proc, "pf_model_unload", {})
         nonce = grab_nonce(text, data)

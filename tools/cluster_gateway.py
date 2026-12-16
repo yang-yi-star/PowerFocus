@@ -15,7 +15,9 @@
   GET  /cluster/health      -> {"ok": true}
   GET  /cluster/status      -> 均级账本（level/aggregate/devices）+ 节点表
   GET  /v1/models           -> 汇总各节点的 model 名
-  POST /v1/chat/completions -> 按最早完成时间（cluster.route_plan）选节点并转发；stream 原样透传
+  POST /v1/chat/completions -> 选节点并转发；stream 原样透传
+       --dispatch best（默认，最早完成时间选最快）| weighted（按均级 work_share 加权轮转）
+       --fail-threshold N（连续失败 N 次熔断，默认 3；0=不熔断） --cooldown 秒（默认 30）
 
 安全：只绑 127.0.0.1 是缺省；对外监听请只在可信内网。peer 的密钥从 api_key_file 读取，
 绝不写进响应。
@@ -116,15 +118,23 @@ def _chat_url(base_url: str) -> str:
 # ---------------------------------------------------------------- 状态
 
 class GatewayState:
-    def __init__(self, peers: list[dict], drop_below: float = 0.0):
+    def __init__(self, peers: list[dict], drop_below: float = 0.0,
+                 dispatch: str = "best", fail_threshold: int = 3, cooldown: float = 30.0):
         self.peers = list(peers)
         self.drop_below = float(drop_below or 0.0)
+        if dispatch not in ("best", "weighted"):
+            raise ValueError("dispatch 只能是 best 或 weighted")
+        self.dispatch = dispatch
+        self.fail_threshold = int(fail_threshold or 0)
+        self.cooldown = float(cooldown or 0.0)
         self.lock = threading.Lock()
         self.stats = {p["name"]: {"requests": 0, "errors": 0, "last_ms": None} for p in peers}
+        self.health = {p["name"]: {"consecutive_failures": 0, "down_until": 0.0} for p in peers}
+        self._rr = {p["name"]: 0.0 for p in peers}
 
-    def nodes(self) -> list[dict]:
+    def nodes(self, peers: list[dict] | None = None) -> list[dict]:
         out = []
-        for p in self.peers:
+        for p in (self.peers if peers is None else peers):
             n: dict = {"name": p["name"], "score": p["score"]}
             if p.get("prefill_tps"):
                 n["prefill_tps"] = p["prefill_tps"]
@@ -143,29 +153,72 @@ class GatewayState:
             if row is not None:
                 row["base_url"] = p["base_url"]
                 row["model"] = p.get("model")
+        now = time.time()
+        lp["dispatch"] = self.dispatch
         lp["peers"] = [
             {"name": p["name"], "base_url": p["base_url"], "model": p.get("model"),
              "score": p["score"],
-             "stats": self.stats.get(p["name"], {})}
+             "stats": self.stats.get(p["name"], {}),
+             "health": {"down": self.is_down(p["name"], now),
+                        **self.health.get(p["name"], {})}}
             for p in self.peers
         ]
         return lp
 
+    # ---- 熔断 ----
+    def is_down(self, name: str, now: float | None = None) -> bool:
+        h = self.health.get(name) or {}
+        return float(h.get("down_until") or 0.0) > (time.time() if now is None else now)
+
+    def healthy_peers(self, now: float | None = None) -> list[dict]:
+        return [p for p in self.peers if not self.is_down(p["name"], now)]
+
     def pick(self, prompt_tokens: float, max_tokens: float) -> dict:
-        route = cluster.route_plan(self.nodes(), prompt_tokens, max_tokens)
-        for p in self.peers:
+        healthy = self.healthy_peers()
+        fallback = False
+        if not healthy:
+            # 全部处于冷却期：挑最早解禁的一台做试探（半开），失败会再次续上冷却
+            healthy = [min(self.peers, key=lambda p: self.health[p["name"]]["down_until"])]
+            fallback = True
+        if self.dispatch == "weighted" and not fallback:
+            with self.lock:
+                lp = cluster.level_plan([{"name": p["name"], "score": p["score"]} for p in healthy],
+                                        drop_below=self.drop_below)
+                share = {d["name"]: float(d.get("work_share") or 0.0) for d in lp.get("devices", [])}
+                total = sum(share.get(p["name"], 0.0) for p in healthy) or 1.0
+                best, best_cur = None, None
+                for p in healthy:
+                    w = share.get(p["name"], 0.0)
+                    cur = self._rr.get(p["name"], 0.0) + w
+                    self._rr[p["name"]] = cur
+                    if best_cur is None or cur > best_cur:
+                        best, best_cur = p, cur
+                self._rr[best["name"]] = (self._rr.get(best["name"], 0.0) - total)
+            return {"peer": best, "route": {"best": best["name"], "dispatch": "weighted",
+                                            "weight": round(share.get(best["name"], 0.0) / total, 4)}}
+        route = cluster.route_plan(self.nodes(healthy), prompt_tokens, max_tokens)
+        for p in healthy:
             if p["name"] == route["best"]:
                 return {"peer": p, "route": route}
         raise RuntimeError("route_plan 选出的节点不在 peers 里")
 
-    def bump(self, name: str, ok: bool, ms: float | None = None) -> None:
+    def bump(self, name: str, ok: bool, ms: float | None = None,
+             client_error: bool = False) -> None:
         with self.lock:
             st = self.stats.setdefault(name, {"requests": 0, "errors": 0, "last_ms": None})
+            h = self.health.setdefault(name, {"consecutive_failures": 0, "down_until": 0.0})
             st["requests"] += 1
             if not ok:
                 st["errors"] += 1
             if ms is not None:
                 st["last_ms"] = round(ms, 1)
+            if ok or client_error:
+                h["consecutive_failures"] = 0
+                h["down_until"] = 0.0
+            else:
+                h["consecutive_failures"] += 1
+                if self.fail_threshold > 0 and h["consecutive_failures"] >= self.fail_threshold:
+                    h["down_until"] = time.time() + self.cooldown
 
 
 # ---------------------------------------------------------------- HTTP
@@ -273,7 +326,8 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-            st.bump(peer["name"], ok=(resp.status < 400), ms=(time.time() - t0) * 1000)
+            st.bump(peer["name"], ok=(resp.status < 400), ms=(time.time() - t0) * 1000,
+                    client_error=(400 <= resp.status < 500))
         except Exception as e:  # noqa: BLE001
             st.bump(peer["name"], ok=False)
             try:
@@ -288,9 +342,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
 
 def make_server(host: str = "127.0.0.1", port: int = 0,
-                peers: list[dict] | None = None, drop_below: float = 0.0) -> ThreadingHTTPServer:
+                peers: list[dict] | None = None, drop_below: float = 0.0,
+                dispatch: str = "best", fail_threshold: int = 3,
+                cooldown: float = 30.0) -> ThreadingHTTPServer:
     """创建网关服务器（测试里传 port=0 让系统挑空闲端口）。"""
-    state = GatewayState(peers or [], drop_below=drop_below)
+    state = GatewayState(peers or [], drop_below=drop_below, dispatch=dispatch,
+                         fail_threshold=fail_threshold, cooldown=cooldown)
     handler = type("BoundGatewayHandler", (GatewayHandler,), {"state": state})
     srv = ThreadingHTTPServer((host, port), handler)
     srv.daemon_threads = True
@@ -303,9 +360,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--peers", default=str(ROOT / "cluster-peers.json"))
     ap.add_argument("--drop-below", type=float, default=0.0)
+    ap.add_argument("--dispatch", choices=("best", "weighted"), default="best",
+                    help="best=按最早完成时间选最快节点；weighted=按均级 work_share 加权轮转")
+    ap.add_argument("--fail-threshold", type=int, default=3, help="连续失败几次熔断，0=不熔断")
+    ap.add_argument("--cooldown", type=float, default=30.0, help="熔断冷却秒数")
     args = ap.parse_args(argv)
     peers = load_peers(args.peers)
-    srv = make_server(args.host, args.port, peers, drop_below=args.drop_below)
+    srv = make_server(args.host, args.port, peers, drop_below=args.drop_below,
+                      dispatch=args.dispatch, fail_threshold=args.fail_threshold,
+                      cooldown=args.cooldown)
     print("cluster gateway on http://%s:%d  peers=%d" % (args.host, args.port, len(peers)), flush=True)
     try:
         srv.serve_forever()

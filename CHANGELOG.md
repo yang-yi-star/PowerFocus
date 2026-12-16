@@ -17,6 +17,14 @@
 
 ## [Unreleased]
 
+### 新增：集群网关加权派活 + 熔断（P3，2026-12-16 深夜）
+
+- cluster_gateway.py：--dispatch weighted 按均级 work_share 做平滑加权轮转（12 真实请求 4/8 与理论 4.2/7.8 吻合）
+- 熔断：连续失败 --fail-threshold（默认 3）→ 冷却 --cooldown（默认 30s），冷却期内跳过；真实杀掉 GPU 节点后 2 次 502 即切换 CPU 节点；4xx 不计熔断
+- /cluster/status 新增 dispatch 与每节点 health
+- 网关测试 +3；全量 447 passed
+- 文档：docs/cluster-fusion-research-20261216.md 追加 §9 P3、§10 手机(iQOO Neo10) USB 接入现状
+
 ### 新增：节点自测速写回（P2，2026-12-16 深夜）
 
 - `cluster_bench.py`：`bench_peer` 两次请求差分测 decode tok/s（score）与 prefill tok/s；`bench_file` 遍历 `cluster-peers.json` 写回 `score`/`prefill_tps`/`bench`（坏节点记 error、保留原 score）

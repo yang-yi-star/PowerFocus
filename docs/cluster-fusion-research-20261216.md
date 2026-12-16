@@ -292,3 +292,34 @@ U  = (Σ c_i) / n                      ← 统一等级（例子：67.5）
 - 网关 `pick` 目前总是选 `route_plan` 最快节点 → 只要快节点健康，慢节点永远拿不到流量（均级账本的 `work_share` 只是记账/配额，尚未用于实际派活）。要"真融合"需要对多并发/批处理按 `work_share` 做加权调度（同一时刻多请求时按份额分给两台节点）。
 - 没有健康检查熔断：坏节点会被无限选到（只有请求失败才 bump errors）。
 - Qwen3 系列默认 thinking 会吃掉 max_tokens；网关不做模型特定参数注入，调用方需自带 `enable_thinking: false` 或服务端启动时加 `--reasoning-budget 0`。
+## 9. P3 落地记录：加权派活 + 熔断 + 真实双节点复测（2026-12-16 深夜）
+
+### 9.1 代码改动（`tools/cluster_gateway.py` + 测试）
+
+| 项 | 内容 |
+| --- | --- |
+| `--dispatch weight`（`best`/`weighted`，默认 `best`） | `weighted` 用 `level_plan` 的 `work_share` 做平滑加权轮转（nginx 式 SWRR）：谁累计权重落后就派给谁，慢节点也会拿到与份额相符的活 |
+| 熔断 | `GatewayState.health` 每节点记 `consecutive_failures` / `down_until`；连续失败达 `--fail-threshold`（默认 3）→ `down_until=now+--cooldown`（默认 30s），冷却期内 `pick` 跳过该节点；全挂时挑最早解禁的做半开试探；4xx 视为客户端错误，不计入熔断 |
+| `/cluster/status` | 新增 `dispatch` 与每 peer `health: {down, consecutive_failures, down_until}` |
+| 测试 | `test_cluster_gateway.py` +3：加权轮转分布（21 次 → 快节点 ≥18 次）、熔断跳过死节点并切到活节点、冷却后恢复 |
+
+### 9.2 真实验证（两台 llama-server，同 8 节配置）
+
+- 加权 12 请求：`qwen3-0.6b(GPU)=8`，`qwen2.5-0.5b(CPU)=4`，0 错误；对应 `work_share` 0.6474 / 0.3526 → **4.2 / 7.8** 理论值，实测 4 / 8 吻合
+- 熔断真实验证：`--fail-threshold 2 --cooldown 15`，杀掉 GPU 节点后连发 6 个请求：
+  - req1 → 200 由 CPU 节点接（轮转轮到 CPU）；req2、req3 → 502（轮到死掉的 GPU）
+  - 2 次连续失败后 GPU 被熔断（`down=True, consec_fail=2`）；req4–6 → 200 全部切到 CPU 节点
+- 测完停掉网关与节点，18099/18095/18096 均无监听
+
+### 9.3 异常记录
+
+- 启动 CPU 节点第一次失败：`gguf_read_emplace_helper: encountered bad_alloc error while reading value for key 'tokenizer.ggml.merges'`（当时训练进程 12424 私有提交 31.7GB、系统剩余提交 ~13GB）；检查 D 盘 Healthy、模型文件字节数正常（491,400,032）；**原样重试一次即成功**。判定为瞬态内存分配失败，不是模型或磁盘损坏。
+- 全量 pytest：**447 passed, 2 warnings**；但整个子进程偶发返回码 `0xE0434352`（CLR 异常码）。单独跑 4 个相关测试文件均 rc=0，未定位到是哪个用例/插件在解释器退出阶段引起；记为待查，不影响测试断言结果。
+
+## 10. 手机算力节点接入现状（2026-12-16 22:12 实测）
+
+- 设备管理器 / 资源管理器能看到：**iQOO Neo10**（`USB\VID_2D95&PID_6012`，Composite Device，MI_00 = WPD 便携设备，MI_01 = USB 大容量存储；另有一个 `vivo办公套件` 虚拟光驱 F:）。挂在 Genesys 集线器（VID_05E3 PID_0610）Port_0001 上，说明**线是带数据的**（MTP 可见），不只是充电线。
+- `D:\TOOLS\platform-tools\adb.exe`（v37.0.3）已存在；`adb devices -l` **为空**；设备管理器里没有 ADB 接口（只有已断开的 PICO ADB）→ 手机上未开启「USB 调试」或未授权。
+- `adb mdns services` 为空 → 未开无线调试。
+- 无 USB 网卡（RNDIS/USB Ethernet）→ 未开 USB 网络共享。
+- **下一步卡点在手机上（必须有手操作）**：设置 → 关于手机 → 连点版本号开开发者选项 → USB 调试打开 → 手机弹窗点「允许」；之后 `adb devices` 出现序列号即通。

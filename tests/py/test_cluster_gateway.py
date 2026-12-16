@@ -3,6 +3,7 @@
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,8 +48,8 @@ def _mock_peer():
     return srv, cls
 
 
-def _gateway(peers, drop_below=0.0):
-    srv = gw.make_server("127.0.0.1", 0, peers, drop_below=drop_below)
+def _gateway(peers, drop_below=0.0, **kw):
+    srv = gw.make_server("127.0.0.1", 0, peers, drop_below=drop_below, **kw)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
@@ -143,3 +144,74 @@ def test_load_peers_rejects_bad_config(tmp_path):
                    encoding="utf-8")
     with pytest.raises(ValueError):
         gw.load_peers(bad)
+def test_gateway_weighted_dispatch_follows_work_share():
+    fast, fast_cls = _mock_peer()
+    slow, slow_cls = _mock_peer()
+    peers = [
+        {"name": "fast", "base_url": "http://127.0.0.1:%d" % fast.server_address[1],
+         "model": "f", "score": 100},
+        {"name": "slow", "base_url": "http://127.0.0.1:%d" % slow.server_address[1],
+         "model": "s", "score": 5},
+    ]
+    g = _gateway(peers, dispatch="weighted")
+    try:
+        base = "http://127.0.0.1:%d" % g.server_address[1]
+        for _ in range(21):
+            code, _ = _post(base + "/v1/chat/completions",
+                            {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8})
+            assert code == 200
+        assert len(fast_cls.calls) + len(slow_cls.calls) == 21
+        assert len(fast_cls.calls) >= 18 and len(slow_cls.calls) >= 0
+        assert len(fast_cls.calls) > len(slow_cls.calls)
+    finally:
+        g.shutdown(); g.server_close()
+        fast.shutdown(); fast.server_close()
+        slow.shutdown(); slow.server_close()
+
+
+def test_gateway_circuit_breaker_skips_down_peer():
+    import socket
+    good, good_cls = _mock_peer()
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    dead_port = s.getsockname()[1]
+    s.close()
+    peers = [
+        {"name": "dead", "base_url": "http://127.0.0.1:%d" % dead_port, "model": "d", "score": 100},
+        {"name": "good", "base_url": "http://127.0.0.1:%d" % good.server_address[1],
+         "model": "g", "score": 10},
+    ]
+    g = _gateway(peers, fail_threshold=2, cooldown=60)
+    try:
+        base = "http://127.0.0.1:%d" % g.server_address[1]
+        payload = {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 8}
+        for _ in range(2):
+            try:
+                _post(base + "/v1/chat/completions", payload)
+                raise AssertionError("dead peer 应返回 502")
+            except urllib.error.HTTPError as e:
+                assert e.code == 502
+        assert len(good_cls.calls) == 0
+        code, body = _post(base + "/v1/chat/completions", payload)
+        assert code == 200 and len(good_cls.calls) == 1
+        code, st = _get(base + "/cluster/status")
+        health = {p["name"]: p["health"] for p in st["peers"]}
+        assert health["dead"]["down"] is True and health["good"]["down"] is False
+        assert st["dispatch"] == "best"
+    finally:
+        g.shutdown(); g.server_close()
+        good.shutdown(); good.server_close()
+
+
+def test_gateway_health_recovers_after_cooldown():
+    import time as _t
+    st = gw.GatewayState([{"name": "a", "base_url": "http://127.0.0.1:1", "score": 1}],
+                         fail_threshold=2, cooldown=0.05)
+    st.bump("a", ok=False)
+    assert not st.is_down("a")
+    st.bump("a", ok=False)
+    assert st.is_down("a")
+    _t.sleep(0.08)
+    assert not st.is_down("a")
+    st.bump("a", ok=True)
+    assert st.health["a"]["consecutive_failures"] == 0

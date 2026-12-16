@@ -17,6 +17,14 @@
 
 ## [Unreleased]
 
+### 修复 + 实测：cluster_bench 关闭 prompt 缓存并预热；HONOR 90 手机节点三节点实测（P4，2026-12-16 深夜）
+
+- 修 `cluster_bench`：`_post_chat` 增加 `"cache_prompt": False`，`bench_peer` 计时前加 1 次预热请求（此前第二次请求命中 llama-server prompt KV 缓存，`prefill_tps` 虚高、差分 decode 失真）
+- 测试：`tests/py/test_cluster_bench.py` +1（共 3 请求且均 `cache_prompt=false`）；集群 3 个测试文件 18 passed
+- 实测：HONOR 90（Android 15，骁龙 7 Gen 1）经 Termux + llama.cpp b13368 纯 CPU（`--device none`；OpenCL 加载后 segfault、HTP 不可用）+ adb forward 18097 并入集群；三节点 bench → U=106.789、balanced=true；网关 `--dispatch weighted` 12 真实请求分流 PC GPU 10 / PC CPU 1 / 手机 1（理论 9.81 / 1.15 / 1.04）
+- 记录：主机无关训练进程 PID 10060 占 18.9 GB 内存（仅剩 783 MB），本机 CPU 节点测速受干扰，数据仅代表当时状态
+- 文档：docs/cluster-fusion-research-20261216.md 追加 §12
+
 ### 新增：集群网关加权派活 + 熔断（P3，2026-12-16 深夜）
 
 - cluster_gateway.py：--dispatch weighted 按均级 work_share 做平滑加权轮转（12 真实请求 4/8 与理论 4.2/7.8 吻合）

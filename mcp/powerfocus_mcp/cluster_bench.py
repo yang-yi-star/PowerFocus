@@ -49,6 +49,8 @@ def _post_chat(peer: dict, prompt: str, max_tokens: int, timeout: float) -> tupl
         "max_tokens": int(max_tokens),
         "temperature": 0,
         "stream": False,
+        # 关掉 prompt 缓存：否则第二次请求会复用第一次的 KV，prefill 测不准、差分 decode 也会失真
+        "cache_prompt": False,
     }
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json"}
@@ -69,6 +71,8 @@ def bench_peer(peer: dict, prompt: str = DEFAULT_PROMPT,
     """对单个 peer 做两请求差分测速；失败返回 {ok: False, error}。"""
     name = str(peer.get("name") or "peer")
     try:
+        # 预热一次（不计时）：把页缓存/线程池弄热，避免首次请求噪声把数值拉偏
+        _post_chat(peer, prompt, 1, timeout)
         dt1, r1 = _post_chat(peer, prompt, 1, timeout)
         dt2, r2 = _post_chat(peer, prompt, max_tokens, timeout)
     except Exception as e:  # noqa: BLE001

@@ -14,12 +14,15 @@ from powerfocus_mcp import cluster, cluster_bench, server  # noqa: E402
 
 
 class _BenchPeer(BaseHTTPRequestHandler):
+    seen = []
+
     def log_message(self, fmt, *args):
         pass
 
     def do_POST(self):  # noqa: N802
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n).decode("utf-8"))
+        _BenchPeer.seen.append(body)
         mt = int(body.get("max_tokens") or 1)
         time.sleep(0.01 + 0.001 * mt)   # 让耗时随 max_tokens 增长，模拟 decode
         out = json.dumps({
@@ -50,6 +53,21 @@ def test_bench_peer_measures_score_and_prefill():
         assert res["ok"] is True
         assert res["score"] > 0 and res["prefill_tps"] and res["prefill_tps"] > 0
         assert res["completion_tokens"] == 24 and res["prompt_tokens"] == 7
+    finally:
+        srv.shutdown(); srv.server_close()
+
+
+def test_bench_disables_prompt_cache_and_warms_up():
+    """预热 1 次 + 计时 2 次 = 3 个请求，且都带 cache_prompt=false（否则第二次命中 KV 缓存，prefill 虚高）。"""
+    srv = _peer()
+    try:
+        _BenchPeer.seen = []
+        peer = {"name": "m", "base_url": "http://127.0.0.1:%d" % srv.server_address[1],
+                "model": "m"}
+        res = cluster_bench.bench_peer(peer, max_tokens=8, timeout=10)
+        assert res["ok"] is True
+        assert len(_BenchPeer.seen) == 3
+        assert all(b.get("cache_prompt") is False for b in _BenchPeer.seen)
     finally:
         srv.shutdown(); srv.server_close()
 

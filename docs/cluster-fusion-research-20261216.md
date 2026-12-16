@@ -353,3 +353,43 @@ U  = (Σ c_i) / n                      ← 统一等级（例子：67.5）
 2. 查手机 `ps -A | grep llama-server`、`curl http://127.0.0.1:18097/health`；没活就重发启动命令
 3. `tools\cluster_bench.py` 把手机节点加进 `cluster-peers.json`（base_url=http://127.0.0.1:18097, model=qwen2.5-0.5b-phone）跑自测速写回 score/prefill_tps，看 3 节点均级账本
 4. 网关 `--dispatch weighted` 三节点真实分流验证
+
+## 12. HONOR 90 手机节点 + 三节点均级实测（P4，2026-12-16 22:55–23:35）
+
+### 12.1 换机：HONOR 90 设备信息（adb 实测）
+
+- 序列号 `SN-REDACTED`，型号 REA-AN00（device `HNREA`，HONOR），Android 15（API 35），arm64-v8a，SoC SM7450（骁龙 7 Gen 1），6 核，MemTotal 15.7 GiB，`/data` 222G 剩 136G，电池 9% 充电中
+- iQOO Neo10 已被拔出（其上 Termux + llama.cpp + 模型已装好，留作备用机）；HONOR 90 开 USB 调试后 `adb devices` 可见
+
+### 12.2 HONOR 90 上装了什么 / 踩了什么坑
+
+1. `adb install` Termux v0.118.3 arm64 → Success；`adb push` llama.cpp b13368 安卓 arm64 包 + `qwen2.5-0.5b-q4.gguf` 到 `/sdcard/Download/`
+2. 启动 Termux 初始化 bootstrap（389 个 bin）→ 经 `/data/local/tmp` 中转 + `run-as com.termux` 解压到 `~/llama-b13368/`，模型 `~/qwen2.5-0.5b-q4.gguf`
+3. `--list-devices`：`GPUOpenCL` Adreno（7650 MiB）可用；`HTP0` 不可用（`FastRPC capability query failed (err 512)`）——与 iQOO 一样，NPU 在 Termux 里用不了
+4. `--device GPUOpenCL -ngl 99` → 模型加载完成后 **Segmentation fault**（HONOR 90 的 OpenCL 后端崩溃；`LD_LIBRARY_PATH` 不带 `/vendor/lib64` 还会报 `libOpenCL.so not found`）
+5. 改 `--device none` 纯 CPU（`-c 2048 -t 6`）→ 成功：`model loaded`、`listening on http://127.0.0.1:8080`，`/health` 200 `{"status":"ok"}`
+6. 防杀：`termux-wake-lock` 成功（acquire `termux:service-wakelock`）；`cmd deviceidle whitelist +com.termux`
+7. PC 端 `adb forward tcp:18097 tcp:8080`；手机节点记为 `phone-honor90-cpu`（base_url `http://127.0.0.1:18097`，model `qwen2.5-0.5b-honor`）
+
+### 12.3 bench 数值异常定位与修复
+
+- 第一次三节点 bench：手机 32.651 / PC CPU 89.019 / PC GPU 230.257，但 PC 两节点 `prefill_tps` 只有 7.0 / 65.8（上一轮 163.7 / 317.5），异常
+- 复测漂移更大：CPU 94.3 / GPU 387.6 / 手机 10.9（prefill 757.9 / 214.5 / 552.5）
+- **根因 A（代码缺陷）**：llama-server 默认启用 prompt KV 缓存。同一 prompt 的第二次请求命中缓存，`max_tokens=1` 请求耗时≈0 → `prefill_tps` 虚高、差分 decode 失真。修：`cluster_bench._post_chat` 增加 `"cache_prompt": False`；`bench_peer` 计时前加一次不计时的预热请求（共 3 请求）
+- **根因 B（环境干扰，非代码）**：本机有无关任务 `D:\Python313\python.exe -u C:\RangeOps\curriculum\train_offload.py --arch 58,2048,16 … --minutes 2160 --resume …`（PID 10060，22:45 启动，CPU 累计 2 万秒，工作集 18.9 GB）；主机 32 GB 内存只剩 783 MB、CPU 负载 48% → 本机 CPU 节点被系统性拖慢、数值抖动。**该进程不属于本任务，未动它**
+- 修复后连测 2 次（仍带上述干扰）：CPU 23.4 / GPU 246.8 / 手机 19.8（U=96.684）；CPU 30.7 / GPU 261.9 / 手机 27.7（U=106.789）
+
+### 12.4 三节点均级账本 + 加权分流（真实请求）
+
+- `cluster-peers.json` 三节点：`llama-qwen2.5-0.5b-cpu`（18095）、`llama-qwen3-0.6b-gpu`（18096）、`phone-honor90-cpu`（18097）
+- 账本（修复后 run2）：U=106.789，aggregate=320.367，balanced=true，缺口=盈余=79.065；work_share：PC CPU 0.0959 / PC GPU 0.8176 / 手机 0.0865；手机 receiver 缺口 79.065
+- 网关 `--dispatch weighted`（18099）12 个真实请求：**PC GPU 10 / PC CPU 1 / 手机 1，0 错误**；理论期望 9.81 / 1.15 / 1.04，各差 <0.5 次 → 三节点加权派活吻合
+- 首次（修复前 run0）账本：U=117.309，aggregate=351.927，balanced=true，缺口=盈余=112.948（PC CPU 缺口 28.29、手机缺口 84.658、PC GPU 盈余 112.948）
+- 手机掉线：加权分流测完约 23:35 `adb devices` 为空（手机被拔出/断开），`adb forward` 随之失效。三节点熔断没有重复测——P3 已做过真实熔断切换（杀 GPU 节点 2 次 502 后切 CPU）
+
+### 12.5 结论与局限
+
+- 均级账本在真实异构三节点（PC CPU + PC GPU + 手机 CPU）上闭环：bench 写回 → level_plan 守恒 → 网关按 work_share 分流
+- 手机 SoC 的可用算力路径：**CPU 可用**；OpenCL GPU 在 HONOR 90 上 segfault；HTP/NPU 在 Termux 下不可用。骁龙 7 Gen 1 实测 decode 约 11–33 tok/s（受干扰环境），约 PC CPU 节点的 1/2–1/3
+- 本机绝对分数受无关训练进程挤占内存影响，只代表当时状态，不代表硬件上限
+- 素材 `tools/phone/`（Termux apk + llama.cpp 安卓包 75MB）未入库，留本地供重装 iQOO/HONOR

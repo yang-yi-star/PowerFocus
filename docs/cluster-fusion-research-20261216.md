@@ -251,3 +251,44 @@ U  = (Σ c_i) / n                      ← 统一等级（例子：67.5）
 - 手机侧（Android + Termux + adb reverse / USB 网络共享）：缺手机型号/连接条件，未测。
 - PC↔PC 的 USB4 RDMA：本机是否有 USB4 口、Kernel DMA Protection 状态未知，未测。
 - 网关目前是原型：没有健康检查熔断、没有并发上限/队列估算、没有流式 token 统计；`queue_sec` 需人工填或后续由网关按在途请求估算。
+
+## 8. P2 落地记录：节点自测速 + 双真实节点路由验证（2026-12-16 晚）
+
+### 8.1 代码
+
+| 文件 | 改动 |
+| --- | --- |
+| `mcp/powerfocus_mcp/cluster_bench.py` | 新增：`bench_peer(peer, prompt, max_tokens, timeout)` 对单个 OpenAI 兼容节点发两次 `chat/completions`（`max_tokens=1` 记 `dt1`；`max_tokens=N` 记 `dt2` 与 usage），差分算 `decode_tps=(ct2-ct1)/(dt2-dt1)`、`prefill_tps=prompt_tokens/dt1`；`bench_file(path)` 遍历全部 peer，把 `score`/`prefill_tps`/`bench`（含 ts）写回（tmp+os.replace），返回 `{ok, n, n_ok, results, plan}`；坏节点记 `bench.error`、保留原 score 不中断 |
+| `tools/cluster_bench.py` | 新增 CLI：`--peers`（默认根目录 `cluster-peers.json`）、`--max-tokens 48`、`--timeout 120`、`--no-write`，输出 JSON |
+| `mcp/powerfocus_mcp/server.py` | 新增写工具 `pf_cluster_bench`（`POST /api/cluster/bench`，risk=write，走通用 nonce 确认流）；默认只读工具数保持 17 |
+| `tests/py/test_cluster_bench.py` | 新增 5 条：mock peer 测速（score/prefill_tps/usage）、`bench_file` 写回与 level 账本、坏节点容错、工具注册与默认隐藏、经 nonce 确认流端到端 |
+
+全量 pytest：**445 passed（440 + 5），exit 0**（`logs/pytest-v016-cluster-p2-20261216.log`）。
+
+### 8.2 真实双节点 bench（本机两台 llama-server，build 12032）
+
+| 节点 | 模型 / 配置 | score (decode tok/s) | prefill_tps | 1tok 耗时 | 48tok 耗时 | 输出 token |
+| --- | --- | --- | --- | --- | --- | --- |
+| `llama-qwen2.5-0.5b-cpu` :18095 | `D:\Model_Zone\qwen2.5-0.5b-instruct-q4_k_m.gguf`，`-ngl 0 -c 2048 -t 4` | 127.413 | 163.7 | 0.238 s | 0.607 s | 39/48 |
+| `llama-qwen3-0.6b-gpu` :18096 | `D:\Model_Zone\Qwen3-0.6B-Q8_0.gguf`，`-ngl 99 -c 2048 -t 4` | 233.965 | 317.5 | 0.057 s | 0.258 s | 18/48 |
+
+写回后的均级账本（`tools\cluster_bench.py` 输出）：
+
+- `level U = 180.689`，`aggregate = 361.378`，`balanced = true`
+- CPU 节点：`score 127.413`，缺口 `53.276` → `receiver`，`work_share 0.352575`，`level_units 0.7052`
+- GPU 节点：`score 233.965`，盈余 `53.276` → `supplier`，`work_share 0.647425`，`level_units 1.2948`
+- 缺口合计 = 盈余合计 = 53.276（守恒），即"低于 U 的由高于 U 的补齐、统一按 U 计级"
+
+### 8.3 真实路由验证（网关 18099 读写回后的节点表）
+
+- `GET /cluster/status` → `level=180.689 aggregate=361.378 balanced=true`
+- 请求 1：`enable_thinking` 默认开，max_tokens=32 → 0.15 s 返回 `model=qwen3-0.6b`，32 token 全进了 thinking，`content` 为空（Qwen3 思考模式行为）
+- 请求 2：带 `chat_template_kwargs: {enable_thinking: false}`，max_tokens=64 → **0.13 s**，`usage 22/13`，`content = "我们调度算力是为了提升计算效率和资源利用率。"`，网关统计：GPU 节点 requests=2 / errors=0，CPU 节点 0 次
+- 直连 CPU 节点 18095（"只回答一个字：好"）→ `content=好`，`usage 35/2`，节点本身可用
+- 测完停掉网关与两台 llama-server，端口 18099/18095/18096 均无监听
+
+### 8.4 已知局限（下一轮 P3 候选）
+
+- 网关 `pick` 目前总是选 `route_plan` 最快节点 → 只要快节点健康，慢节点永远拿不到流量（均级账本的 `work_share` 只是记账/配额，尚未用于实际派活）。要"真融合"需要对多并发/批处理按 `work_share` 做加权调度（同一时刻多请求时按份额分给两台节点）。
+- 没有健康检查熔断：坏节点会被无限选到（只有请求失败才 bump errors）。
+- Qwen3 系列默认 thinking 会吃掉 max_tokens；网关不做模型特定参数注入，调用方需自带 `enable_thinking: false` 或服务端启动时加 `--reasoning-budget 0`。

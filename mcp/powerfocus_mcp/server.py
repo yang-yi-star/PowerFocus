@@ -41,6 +41,7 @@ try:  # 作为包导入（测试）与作为脚本直接运行（AI 客户端拉
     from . import direct as direct_bus
     from . import train
     from . import cluster
+    from . import cluster_bench
 except ImportError:  # pragma: no cover - 脚本直跑时没有包上下文
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from powerfocus_mcp import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
@@ -48,6 +49,7 @@ except ImportError:  # pragma: no cover - 脚本直跑时没有包上下文
     from powerfocus_mcp import direct as direct_bus
     from powerfocus_mcp import train
     from powerfocus_mcp import cluster
+    from powerfocus_mcp import cluster_bench
 
 # ---------------------------------------------------------------- 工具注册表
 
@@ -296,6 +298,16 @@ TOOLS: tuple[Tool, ...] = (
          "读取多设备集群节点表 cluster-peers.json 并返回均级账本（level/aggregate/缺口盈余/份额）。"
          "只读本机文件，不联网、不依赖应用在跑。",
          "GET", "/api/cluster/status", risk="read"),
+    Tool("pf_cluster_bench",
+         "给 cluster-peers.json 里每台设备节点跑一次小基准（同 prompt 两请求差分测 decode/prefill 速度），"
+         "把实测值写回 score/prefill_tps 并返回最新均级账本。会发 HTTP 请求并改本机文件，必须确认。",
+         "POST", "/api/cluster/bench", risk="write",
+         schema=_obj({
+             "prompt": {"type": "string", "description": "基准提示词，可省略"},
+             "max_tokens": {"type": "integer", "description": "每台生成 token 上限，缺省 48（≥8）"},
+             "timeout": {"type": "number", "description": "单次 HTTP 超时秒数，缺省 120"},
+             **_CONFIRM_PROP,
+         })),
     Tool("pf_model_ensure",
          "幂等地保证「本地模型服务在跑 + 模型已驻留」，返回可直接用的 endpoint。"
          "已就绪时立刻返回（不重复加载），没起来才拉起并预热。"
@@ -931,6 +943,8 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
             data = _execute_cluster_route(msg_id, payload or {})
         elif t.name == "pf_cluster_status":
             data = _execute_cluster_status(msg_id, args, rt.policy)
+        elif t.name == "pf_cluster_bench":
+            data = _execute_cluster_bench(msg_id, payload or {}, rt.policy)
         elif t.name in _DIRECT_ACTION:
             _p = dict(payload or {})
             _act = _DIRECT_ACTION[t.name]
@@ -2008,6 +2022,25 @@ def _execute_cluster_status(msg_id: Any, args: dict, policy: Policy) -> dict:
                      "model": p.get("model"), "score": p.get("score")}
                     for p in raw if isinstance(p, dict)]
     return out
+
+
+def _execute_cluster_bench(msg_id: Any, payload: dict, policy: Policy) -> dict:
+    """给 cluster-peers.json 每台节点实测速并写回 score/prefill_tps（写工具，需 nonce 确认）。"""
+    root = direct_bus.resolve_root(policy.root)
+    if root is None:
+        return {"ok": False, "error": "定位不到 PowerFocus 根目录（可用 POWERFOCUS_ROOT 指定）"}
+    path = root / "cluster-peers.json"
+    if not path.exists():
+        return {"ok": False, "error": "cluster-peers.json 不存在：先建节点表"}
+    try:
+        return cluster_bench.bench_file(
+            path,
+            prompt=payload.get("prompt") or cluster_bench.DEFAULT_PROMPT,
+            max_tokens=int(payload.get("max_tokens") or cluster_bench.DEFAULT_MAX_TOKENS),
+            timeout=float(payload.get("timeout") or 120.0),
+        )
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)}
 
 
 def _execute_rules_list(msg_id: Any, args: dict, policy: Policy, rt: Runtime) -> dict:

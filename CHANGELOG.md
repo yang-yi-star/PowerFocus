@@ -17,6 +17,15 @@
 
 ## [Unreleased]
 
+### 新增：节点自测速写回（P2，2026-12-16 深夜）
+
+- `cluster_bench.py`：`bench_peer` 两次请求差分测 decode tok/s（score）与 prefill tok/s；`bench_file` 遍历 `cluster-peers.json` 写回 `score`/`prefill_tps`/`bench`（坏节点记 error、保留原 score）
+- CLI `tools/cluster_bench.py`（`--peers/--max-tokens/--timeout/--no-write`）
+- MCP 写工具 `pf_cluster_bench`（`POST /api/cluster/bench`，risk=write，nonce 确认流）；默认只读工具数保持 17
+- 实测：CPU qwen2.5-0.5b 127.413 tok/s、GPU qwen3-0.6b 233.965 tok/s → U=180.689，缺口=盈余=53.276
+- 网关 18099 双真实节点路由：GPU 节点 2 次请求 errors=0，0.13 s 返回有效中文
+- 新增 `tests/py/test_cluster_bench.py` 5 条；全量 **445 passed**
+
 ### 新增：集群路由 + 集群状态 MCP 工具 + 集群网关原型（P1，2026-12-16 晚）
 
 - `cluster.py::route_plan(nodes, prompt_tokens, max_tokens)`：按最早完成时间排序

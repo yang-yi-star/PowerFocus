@@ -323,3 +323,33 @@ U  = (Σ c_i) / n                      ← 统一等级（例子：67.5）
 - `adb mdns services` 为空 → 未开无线调试。
 - 无 USB 网卡（RNDIS/USB Ethernet）→ 未开 USB 网络共享。
 - **下一步卡点在手机上（必须有手操作）**：设置 → 关于手机 → 连点版本号开开发者选项 → USB 调试打开 → 手机弹窗点「允许」；之后 `adb devices` 出现序列号即通。
+
+## 11. 手机节点落地（iQOO Neo10，2026-12-16 22:36–22:48）
+
+### 11.1 设备信息（adb 实测）
+
+- 型号：vivo V2425A（iQOO Neo10），Android 16（SDK 36），arm64-v8a，SoC SM8650（Snapdragon 8 Gen 3，`pineapple`），8 核，MemTotal 15.5 GiB，`/data` 222G 已用 95%（剩 11G）
+- 电池：level 13%，status=2（在充电），温度 35.7℃（充电线确实在工作）
+- 序列号：`SN-REDACTED`；adb 已经授权（先开 USB 调试后 `adb devices` 为 device）
+- **USB 会掉**：22:46 左右 adb 提示 `device not found`，随后 PnP 里全部变 Unknown（应该是手机被拿走了，当时正在微信视频通话）
+
+### 11.2 手机上已经做完的
+
+1. 安装 Termux v0.118.3 arm64（GitHub release `termux-app_v0.118.3+github-debug_arm64-v8a.apk`，`adb install` Success）
+2. 下载 llama.cpp b13368 安卓 arm64 **snapdragon** 预编译包（74.7MB），经 `/data/local/tmp` 中转、用 `adb shell run-as com.termux`（github-debug 版可 run-as，不碰手机屏幕）解压到 Termux 家目录 `~/llama-b13368/`
+3. 模型 `qwen2.5-0.5b-instruct-q4_k_m.gguf` 拷到 `~/qwen2.5-0.5b-q4.gguf`
+4. `llama-server --list-devices` 结果：
+   - `GPUOpenCL: QUALCOMM Adreno(TM) 750 (7598 MiB, 6574 MiB free)` → 可用
+   - `HTP0: Hexagon (0 MiB)` → **不可用**（`ggml-hex: FastRPC capability query failed (err 512)`，首次加载模型时默认选 HTP 直接失败；NV/厂商限制，Termux 里开不了 NPU）
+5. 启动命令（已发出，health 处于 503 加载中时 USB 掉了）：
+   `LD_LIBRARY_PATH=~/llama-b13368/lib:/vendor/lib64 ./llama-server -m ~/qwen2.5-0.5b-q4.gguf --host 127.0.0.1 --port 8080 -c 2048 -t 4 -ngl 99 --device GPUOpenCL --alias qwen2.5-0.5b-phone`
+   - 不把 `/vendor/lib64` 加进 LD_LIBRARY_PATH 会报 `library "libOpenCL.so" not found`（vendor 里有 `/vendor/lib64/libOpenCL.so`）
+6. PC 端 `adb forward tcp:18097 tcp:8080` 已建立（断线后会失效，重连后要重设）
+7. `termux-wake-lock` 报 `Error: Not found; no service started.`（TermuxService 未运行），手机息屏后进程可能被冻结/杀掉，待重连后处理
+
+### 11.3 重连后要做
+
+1. `adb devices` 确认回来 → `adb forward tcp:18097 tcp:8080`
+2. 查手机 `ps -A | grep llama-server`、`curl http://127.0.0.1:18097/health`；没活就重发启动命令
+3. `tools\cluster_bench.py` 把手机节点加进 `cluster-peers.json`（base_url=http://127.0.0.1:18097, model=qwen2.5-0.5b-phone）跑自测速写回 score/prefill_tps，看 3 节点均级账本
+4. 网关 `--dispatch weighted` 三节点真实分流验证

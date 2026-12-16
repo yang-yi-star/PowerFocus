@@ -181,5 +181,46 @@ def test_cloud_target_still_uses_app(monkeypatch):
     assert called, "cloud 目标必须走应用层"
 
 
+def test_context_overflow_returns_structured_fields(monkeypatch):
+    """prompt 超窗（HTTP 400 exceed_context_size_error）要给出可执行的结构化字段。"""
+    err_body = {
+        "error": {
+            "code": 400,
+            "message": "request (8302 tokens) exceeds the available context size (8192 tokens), try increasing it",
+            "type": "exceed_context_size_error",
+            "n_prompt_tokens": 8302,
+            "n_ctx": 8192,
+        }
+    }
+
+    def _h(host, port, method, path, body, headers, timeout):
+        return 400, err_body, json.dumps(err_body)
+
+    data, _ = chat_once(
+        {"target": "local", "messages": [{"role": "user", "content": "hi"}]},
+        probe=lambda root, timeout=2.5: [(18090, ["A"])],
+        http=_h, monkeypatch=monkeypatch)
+    assert data["ok"] is False
+    assert data["status"] == 400
+    assert data["error_type"] == "exceed_context_size_error"
+    assert data["n_prompt_tokens"] == 8302
+    assert data["n_ctx"] == 8192
+    assert "8192" in data["hint"]
+
+
+def test_connection_reset_gives_actionable_hint(monkeypatch):
+    """驱动复位会让连接被重置；错误里要给 pf_model_ensure 这条恢复路径。"""
+    def _h(host, port, method, path, body, headers, timeout):
+        raise ConnectionResetError(10054, "连接被对端重置")
+
+    data, _ = chat_once(
+        {"target": "local", "messages": [{"role": "user", "content": "hi"}]},
+        probe=lambda root, timeout=2.5: [(18090, ["A"])],
+        http=_h, monkeypatch=monkeypatch)
+    assert data["ok"] is False
+    assert data.get("error_type") == "connection_reset"
+    assert "pf_model_ensure" in data.get("hint", "")
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

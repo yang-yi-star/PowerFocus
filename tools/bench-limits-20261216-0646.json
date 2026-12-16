@@ -1,0 +1,334 @@
+{
+  "at": "2026-12-16T06:45:03",
+  "model": "Qwen3-8B",
+  "cold_start_sec": 34.15,
+  "vram_before": [
+    1183,
+    6717
+  ],
+  "vram_after_load": [
+    6749,
+    1151
+  ],
+  "concurrency": [
+    {
+      "k": 1,
+      "span_sec": 3.28,
+      "ok": 1,
+      "failed": 0,
+      "aggregate_tps": 39.07,
+      "per_req_tps_median": 39.58,
+      "wall_median": 3.28,
+      "wall_max": 3.28,
+      "prompt_n_median": 1,
+      "results": [
+        {
+          "wall": 3.28,
+          "prompt_n": 1,
+          "prompt_ms": 25.0,
+          "prompt_tps": 40.1,
+          "predicted_n": 128,
+          "predicted_ms": 3208.6,
+          "predicted_tps": 39.58,
+          "cached": 24
+        }
+      ]
+    },
+    {
+      "k": 2,
+      "span_sec": 6.37,
+      "ok": 2,
+      "failed": 0,
+      "aggregate_tps": 40.17,
+      "per_req_tps_median": 40.27,
+      "wall_median": 4.77,
+      "wall_max": 6.37,
+      "prompt_n_median": 1.0,
+      "results": [
+        {
+          "wall": 6.37,
+          "prompt_n": 1,
+          "prompt_ms": 28.9,
+          "prompt_tps": 34.6,
+          "predicted_n": 128,
+          "predicted_ms": 3171.3,
+          "predicted_tps": 40.05,
+          "cached": 24
+        },
+        {
+          "wall": 3.17,
+          "prompt_n": 1,
+          "prompt_ms": 25.0,
+          "prompt_tps": 40.0,
+          "predicted_n": 128,
+          "predicted_ms": 3137.4,
+          "predicted_tps": 40.48,
+          "cached": 24
+        }
+      ]
+    },
+    {
+      "k": 4,
+      "span_sec": 12.71,
+      "ok": 4,
+      "failed": 0,
+      "aggregate_tps": 40.3,
+      "per_req_tps_median": 40.18,
+      "wall_median": 8.0,
+      "wall_max": 12.71,
+      "prompt_n_median": 1.0,
+      "results": [
+        {
+          "wall": 9.59,
+          "prompt_n": 1,
+          "prompt_ms": 22.7,
+          "prompt_tps": 44.0,
+          "predicted_n": 128,
+          "predicted_ms": 3156.5,
+          "predicted_tps": 40.23,
+          "cached": 24
+        },
+        {
+          "wall": 12.71,
+          "prompt_n": 1,
+          "prompt_ms": 26.2,
+          "prompt_tps": 38.1,
+          "predicted_n": 128,
+          "predicted_ms": 3090.9,
+          "predicted_tps": 41.09,
+          "cached": 24
+        },
+        {
+          "wall": 6.41,
+          "prompt_n": 1,
+          "prompt_ms": 25.0,
+          "prompt_tps": 40.0,
+          "predicted_n": 128,
+          "predicted_ms": 3186.0,
+          "predicted_tps": 39.86,
+          "cached": 24
+        },
+        {
+          "wall": 3.2,
+          "prompt_n": 1,
+          "prompt_ms": 27.5,
+          "prompt_tps": 36.3,
+          "predicted_n": 128,
+          "predicted_ms": 3164.8,
+          "predicted_tps": 40.13,
+          "cached": 24
+        }
+      ]
+    },
+    {
+      "k": 8,
+      "span_sec": 26.03,
+      "ok": 8,
+      "failed": 0,
+      "aggregate_tps": 39.34,
+      "per_req_tps_median": 39.82,
+      "wall_median": 14.58,
+      "wall_max": 26.03,
+      "prompt_n_median": 1.0,
+      "results": [
+        {
+          "wall": 6.38,
+          "prompt_n": 1,
+          "prompt_ms": 26.0,
+          "prompt_tps": 38.5,
+          "predicted_n": 128,
+          "predicted_ms": 3268.5,
+          "predicted_tps": 38.86,
+          "cached": 24
+        },
+        {
+          "wall": 12.94,
+          "prompt_n": 1,
+          "prompt_ms": 28.2,
+          "prompt_tps": 35.5,
+          "predicted_n": 128,
+          "predicted_ms": 3254.2,
+          "predicted_tps": 39.03,
+          "cached": 24
+        },
+        {
+          "wall": 19.38,
+          "prompt_n": 1,
+          "prompt_ms": 26.6,
+          "prompt_tps": 37.6,
+          "predicted_n": 128,
+          "predicted_ms": 3132.0,
+          "predicted_tps": 40.55,
+          "cached": 24
+        },
+        {
+          "wall": 26.03,
+          "prompt_n": 1,
+          "prompt_ms": 24.2,
+          "prompt_tps": 41.4,
+          "predicted_n": 128,
+          "predicted_ms": 3097.0,
+          "predicted_tps": 41.01,
+          "cached": 24
+        },
+        {
+          "wall": 22.41,
+          "prompt_n": 1,
+          "prompt_ms": 24.9,
+          "prompt_tps": 40.2,
+          "predicted_n": 128,
+          "predicted_ms": 3005.4,
+          "predicted_tps": 42.26,
+          "cached": 24
+        },
+        {
+          "wall": 3.08,
+          "prompt_n": 1,
+          "prompt_ms": 27.1,
+          "prompt_tps": 37.0,
+          "predicted_n": 128,
+          "predicted_ms": 3049.3,
+          "predicted_tps": 41.65,
+          "cached": 24
+        },
+        {
+          "wall": 16.22,
+          "prompt_n": 1,
+          "prompt_ms": 24.9,
+          "prompt_tps": 40.2,
+          "predicted_n": 128,
+          "predicted_ms": 3249.1,
+          "predicted_tps": 39.09,
+          "cached": 24
+        },
+        {
+          "wall": 9.66,
+          "prompt_n": 1,
+          "prompt_ms": 26.4,
+          "prompt_tps": 37.8,
+          "predicted_n": 128,
+          "predicted_ms": 3256.4,
+          "predicted_tps": 39.0,
+          "cached": 24
+        }
+      ]
+    }
+  ],
+  "context": [
+    {
+      "target": 512,
+      "raw_tokens": null,
+      "wall": 1.13,
+      "prompt_n": 365,
+      "prompt_ms": 272.6,
+      "prompt_tps": 1339.1,
+      "predicted_n": 32,
+      "predicted_ms": 826.5,
+      "predicted_tps": 37.51,
+      "cached": 3
+    },
+    {
+      "target": 2048,
+      "raw_tokens": null,
+      "wall": 1.55,
+      "prompt_n": 1175,
+      "prompt_ms": 619.7,
+      "prompt_tps": 1896.1,
+      "predicted_n": 32,
+      "predicted_ms": 893.5,
+      "predicted_tps": 34.7,
+      "cached": 363
+    },
+    {
+      "target": 4096,
+      "raw_tokens": null,
+      "wall": 1.86,
+      "prompt_n": 1535,
+      "prompt_ms": 945.9,
+      "prompt_tps": 1622.8,
+      "predicted_n": 32,
+      "predicted_ms": 882.1,
+      "predicted_tps": 35.14,
+      "cached": 1533
+    },
+    {
+      "target": 7000,
+      "raw_tokens": null,
+      "wall": 2.54,
+      "prompt_n": 2195,
+      "prompt_ms": 1498.0,
+      "prompt_tps": 1465.3,
+      "predicted_n": 32,
+      "predicted_ms": 1035.8,
+      "predicted_tps": 29.93,
+      "cached": 3063
+    }
+  ],
+  "prompt_cache": {
+    "first": {
+      "prompt_n": 5,
+      "prompt_ms": 44.3,
+      "prompt_tps": 112.8,
+      "predicted_n": 32,
+      "predicted_ms": 861.2,
+      "predicted_tps": 36.0,
+      "cached": 2253
+    },
+    "second": {
+      "prompt_n": 1,
+      "prompt_ms": 31.1,
+      "prompt_tps": 32.1,
+      "predicted_n": 32,
+      "predicted_ms": 858.3,
+      "predicted_tps": 36.12,
+      "cached": 2257
+    }
+  },
+  "output": [
+    {
+      "max_tokens": 256,
+      "wall": 6.5,
+      "wall_tps": 39.36,
+      "prompt_n": 22,
+      "prompt_ms": 41.3,
+      "prompt_tps": 533.3,
+      "predicted_n": 256,
+      "predicted_ms": 6391.5,
+      "predicted_tps": 39.9,
+      "cached": 3
+    },
+    {
+      "max_tokens": 512,
+      "wall": 10.29,
+      "wall_tps": 41.38,
+      "prompt_n": 1,
+      "prompt_ms": 29.5,
+      "prompt_tps": 33.9,
+      "predicted_n": 426,
+      "predicted_ms": 10252.0,
+      "predicted_tps": 41.46,
+      "cached": 24
+    },
+    {
+      "max_tokens": 1024,
+      "wall": 10.72,
+      "wall_tps": 39.75,
+      "prompt_n": 1,
+      "prompt_ms": 28.2,
+      "prompt_tps": 35.5,
+      "predicted_n": 426,
+      "predicted_ms": 10645.4,
+      "predicted_tps": 39.92,
+      "cached": 24
+    }
+  ],
+  "oversize": {
+    "kind": "exception",
+    "detail": "ConnectionResetError: [WinError 10054] 远程主机强迫关闭了一个现有的连接。",
+    "wall": 2.74
+  },
+  "vram_end": [
+    1155,
+    6745
+  ]
+}

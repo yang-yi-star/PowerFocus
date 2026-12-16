@@ -40,12 +40,14 @@ try:  # 作为包导入（测试）与作为脚本直接运行（AI 客户端拉
                    SUPPORTED_PROTOCOLS, __version__, version_info)
     from . import direct as direct_bus
     from . import train
+    from . import cluster
 except ImportError:  # pragma: no cover - 脚本直跑时没有包上下文
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from powerfocus_mcp import (APP_VERSION, DEFAULT_PROTOCOL, SERVER_NAME,
                                 SUPPORTED_PROTOCOLS, __version__, version_info)
     from powerfocus_mcp import direct as direct_bus
     from powerfocus_mcp import train
+    from powerfocus_mcp import cluster
 
 # ---------------------------------------------------------------- 工具注册表
 
@@ -269,6 +271,31 @@ TOOLS: tuple[Tool, ...] = (
              "include_events": {"type": "boolean",
                                 "description": "是否查 Windows 事件日志（慢约 1~2s），缺省 true"},
          }), query_keys=("window_min", "include_events")),
+    Tool("pf_cluster_plan",
+         "多设备算力融合的『均级调度』账本：输入每台设备的实测算力分（同一基准，如 decode tok/s），"
+         "返回统一等级 U=平均分、各设备的等级倍率、应分工作份额（water-filling）、谁该被补/谁在供血"
+         "（缺口与盈余守恒）。纯计算，不联网、不读文件、无副作用。",
+         "POST", "/api/cluster/plan", risk="read",
+         schema=_obj({
+             "devices": {"type": "array", "items": {"type": "object"},
+                         "description": "设备列表 [{name, score}]，score 为实测算力且 > 0"},
+             "drop_below": {"type": "number",
+                            "description": "可选 0~1：score 低于 当前平均分×该系数的设备剔除出池（建议 0.2 起试），缺省 0 不剔除"},
+         }, ("devices",))),
+    Tool("pf_cluster_route",
+         "多设备路由：按『最早完成时间』给候选节点排序（排队 + prefill + decode）并给出 best 节点。"
+         "输入每台节点的实测算力、可选 prefill 速度与排队秒数，以及本次 prompt/max_tokens。纯计算，无副作用。",
+         "POST", "/api/cluster/route", risk="read",
+         schema=_obj({
+             "nodes": {"type": "array", "items": {"type": "object"},
+                       "description": "节点列表 [{name, score, prefill_tps?, queue_sec?}]；score 为 decode tok/s"},
+             "prompt_tokens": {"type": "number", "description": "本次 prompt token 数，缺省 0"},
+             "max_tokens": {"type": "number", "description": "本次最多生成 token 数，缺省 128"},
+         }, ("nodes",))),
+    Tool("pf_cluster_status",
+         "读取多设备集群节点表 cluster-peers.json 并返回均级账本（level/aggregate/缺口盈余/份额）。"
+         "只读本机文件，不联网、不依赖应用在跑。",
+         "GET", "/api/cluster/status", risk="read"),
     Tool("pf_model_ensure",
          "幂等地保证「本地模型服务在跑 + 模型已驻留」，返回可直接用的 endpoint。"
          "已就绪时立刻返回（不重复加载），没起来才拉起并预热。"
@@ -898,6 +925,12 @@ def execute_tool(msg_id: Any, t: Tool, args: dict, policy: Policy, rt: Runtime,
             data = _execute_contention(msg_id, query, rt.policy)
         elif t.name == "pf_model_ensure":
             data = _execute_model_ensure(msg_id, payload or {}, rt)
+        elif t.name == "pf_cluster_plan":
+            data = _execute_cluster_plan(msg_id, payload or {})
+        elif t.name == "pf_cluster_route":
+            data = _execute_cluster_route(msg_id, payload or {})
+        elif t.name == "pf_cluster_status":
+            data = _execute_cluster_status(msg_id, args, rt.policy)
         elif t.name in _DIRECT_ACTION:
             _p = dict(payload or {})
             _act = _DIRECT_ACTION[t.name]
@@ -1227,6 +1260,41 @@ def _probe_model_servers(root, timeout: float = 2.5) -> list:
     return found
 
 
+def _llama_error_fields(js, raw: str = "") -> dict:
+    """把 llama-server 的错误体翻成结构化字段，能直接指导调用方下一步。
+
+    实测（2026-12-16）：prompt 超窗时 llama-server 返回 HTTP 400，
+    body 形如
+      {"error":{"code":400,"type":"exceed_context_size_error",
+                "message":"request (8302 tokens) exceeds the available context size (8192 tokens), try increasing it",
+                "n_prompt_tokens":8302,"n_ctx":8192}}
+    以前这里只回 raw[:500]，调用方看不出是"超窗"还是"模型挂了"。
+    """
+    if not isinstance(js, dict):
+        return {}
+    err = js.get("error")
+    if not isinstance(err, dict):
+        return {}
+    etype = err.get("type")
+    out: dict = {}
+    if etype:
+        out["error_type"] = etype
+    if etype == "exceed_context_size_error":
+        n = err.get("n_prompt_tokens")
+        c = err.get("n_ctx")
+        if isinstance(n, int):
+            out["n_prompt_tokens"] = n
+        if isinstance(c, int):
+            out["n_ctx"] = c
+        if isinstance(n, int) and isinstance(c, int):
+            out["hint"] = ("提示词 %d tokens 超过模型上下文窗口 %d tokens。"
+                           "把输入缩短到 %d tokens 以内，或把 models-preset.local.ini 里该模型的 c "
+                           "调大后重启模型。" % (n, c, c))
+        else:
+            out["hint"] = ("提示词超过模型上下文窗口：缩短输入，或调大预设里的 c 后重启模型。")
+    return out
+
+
 def _execute_local_chat(msg_id: Any, payload: dict, policy: Policy) -> dict:
     """本地推理：MCP 自己找模型端口并直连，不经过桌面应用。
 
@@ -1267,10 +1335,19 @@ def _execute_local_chat(msg_id: Any, payload: dict, policy: Policy) -> dict:
         st, js, raw = _http_json("127.0.0.1", port, "POST", "/v1/chat/completions",
                                  body=body, headers=hdr, timeout=float(payload.get("_timeout") or 180))
     except OSError as e:
-        return {"ok": False, "channel": "mcp-local", "port": port, "error": str(e)}
+        out = {"ok": False, "channel": "mcp-local", "port": port, "error": str(e)}
+        if isinstance(e, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            # 实测（2026-12-16）：显卡驱动复位（nvlddmkm 153）后连接会被直接重置；
+            # 裸的 "Connection reset by peer" 看不出原因，给一句能执行的提示。
+            out["error_type"] = "connection_reset"
+            out["hint"] = ("与模型服务的连接被对端重置：模型进程可能已退出或显卡驱动刚复位。"
+                           "先调 pf_model_ensure 确认服务还活着（会自动拉起），再重试。")
+        return out
     if st != 200 or not isinstance(js, dict):
-        return {"ok": False, "channel": "mcp-local", "port": port, "status": st,
-                "error": (raw or "")[:500]}
+        out = {"ok": False, "channel": "mcp-local", "port": port, "status": st,
+               "error": (raw or "")[:500]}
+        out.update(_llama_error_fields(js, raw))
+        return out
     ch = (js.get("choices") or [{}])[0] or {}
     msg = ch.get("message") or {}
     content = (msg.get("content") or "").strip()
@@ -1394,9 +1471,11 @@ def _execute_bench(msg_id: Any, payload: dict, policy: Policy) -> dict:
             return {"ok": False, "port": port, "error": "第 %d 轮失败：%s" % (i + 1, e),
                     "cold_start_sec": cold_sec, "runs_done": results}
         if st != 200 or not isinstance(js, dict):
-            return {"ok": False, "port": port, "status": st,
-                    "error": "第 %d 轮 HTTP %s：%s" % (i + 1, st, (raw or "")[:300]),
-                    "cold_start_sec": cold_sec, "runs_done": results}
+            out = {"ok": False, "port": port, "status": st,
+                   "error": "第 %d 轮 HTTP %s：%s" % (i + 1, st, (raw or "")[:300]),
+                   "cold_start_sec": cold_sec, "runs_done": results}
+            out.update(_llama_error_fields(js, raw))
+            return out
         u = js.get("usage") or {}
         comp = int(u.get("completion_tokens") or 0)
         prm = int(u.get("prompt_tokens") or 0)
@@ -1877,6 +1956,57 @@ def _execute_model_ensure(msg_id: Any, payload: dict, rt: Runtime) -> dict:
             out["warmup_error"] = _wr["error"]
     out["took_sec"] = round(time.time() - t0, 2)
     out["next"] = "直接 pf_chat(target=local)；raw HTTP 需带 Authorization: Bearer <api_key_file 内容>"
+    return out
+
+
+def _execute_cluster_plan(msg_id: Any, payload: dict) -> dict:
+    """均级调度账本：纯计算，不依赖应用/内核是否在跑（语义见 cluster.py）。"""
+    try:
+        return cluster.level_plan(payload.get("devices"), drop_below=payload.get("drop_below") or 0.0)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
+def _execute_cluster_route(msg_id: Any, payload: dict) -> dict:
+    """最早完成时间路由：纯计算，不依赖应用/内核是否在跑（语义见 cluster.route_plan）。"""
+    try:
+        return cluster.route_plan(payload.get("nodes"),
+                                  prompt_tokens=payload.get("prompt_tokens") or 0,
+                                  max_tokens=payload.get("max_tokens", 128))
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+
+
+def _execute_cluster_status(msg_id: Any, args: dict, policy: Policy) -> dict:
+    """读根目录 cluster-peers.json → 均级账本（只读文件，不联网）。"""
+    root = direct_bus.resolve_root(policy.root)
+    if root is None:
+        return {"ok": False, "error": "定位不到 PowerFocus 根目录（可用 POWERFOCUS_ROOT 指定）"}
+    pf = root / "cluster-peers.json"
+    try:
+        raw = json.loads(pf.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {"ok": False,
+                "error": "cluster-peers.json 不存在：先按 docs/cluster-fusion-research-20261216.md 建节点表"}
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": "cluster-peers.json 解析失败: %s" % e}
+    if isinstance(raw, dict):
+        raw = raw.get("peers") or []
+    if not isinstance(raw, list) or not raw:
+        return {"ok": False, "error": "cluster-peers.json 没有节点"}
+    devices = [{"name": str(p.get("name")), "score": p.get("score")}
+               for p in raw
+               if isinstance(p, dict) and p.get("name") not in (None, "")
+               and p.get("score") is not None]
+    if not devices:
+        return {"ok": False, "error": "cluster-peers.json 没有可用节点（需要 name / score）"}
+    try:
+        out = cluster.level_plan(devices)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    out["peers"] = [{"name": p.get("name"), "base_url": p.get("base_url"),
+                     "model": p.get("model"), "score": p.get("score")}
+                    for p in raw if isinstance(p, dict)]
     return out
 
 

@@ -1,0 +1,93 @@
+{
+  "at": "2026-12-16T06:55:00",
+  "steps": [
+    {
+      "name": "warmup",
+      "kind": "ok",
+      "wall": 0.29,
+      "prompt_n": 1,
+      "predicted_n": 8,
+      "prompt_tps": 29.8,
+      "predicted_tps": 30.22
+    },
+    {
+      "name": "prompt~7000+gen64",
+      "kind": "ok",
+      "wall": 4.12,
+      "prompt_n": 839,
+      "predicted_n": 64,
+      "prompt_tps": 717.8,
+      "predicted_tps": 22.45,
+      "content_tokens": 6978,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    },
+    {
+      "name": "prompt~7800+gen64",
+      "kind": "ok",
+      "wall": 7.71,
+      "prompt_n": 7792,
+      "predicted_n": 64,
+      "prompt_tps": 1492.2,
+      "predicted_tps": 27.52,
+      "content_tokens": 7790,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    },
+    {
+      "name": "prompt~8100+gen64",
+      "kind": "ok",
+      "wall": 7.99,
+      "prompt_n": 8100,
+      "predicted_n": 64,
+      "prompt_tps": 1493.3,
+      "predicted_tps": 27.65,
+      "content_tokens": 8098,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    },
+    {
+      "name": "prompt~8300+gen64",
+      "kind": "http_error",
+      "status": 400,
+      "body": "{\"error\":{\"code\":400,\"message\":\"request (8302 tokens) exceeds the available context size (8192 tokens), try increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":8302,\"n_ctx\":8192}}",
+      "wall": 0.51,
+      "content_tokens": 8294,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    },
+    {
+      "name": "prompt~12000+gen64",
+      "kind": "http_error",
+      "status": 400,
+      "body": "{\"error\":{\"code\":400,\"message\":\"request (11998 tokens) exceeds the available context size (8192 tokens), try increasing it\",\"type\":\"exceed_context_size_error\",\"n_prompt_tokens\":11998,\"n_ctx\":8192}}",
+      "wall": 0.03,
+      "content_tokens": 11990,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    },
+    {
+      "name": "short_prompt+max_tokens9000",
+      "kind": "ok",
+      "wall": 15.33,
+      "prompt_n": 12,
+      "predicted_n": 507,
+      "prompt_tps": 132.3,
+      "predicted_tps": 33.29,
+      "alive_after": {
+        "http": true,
+        "llama_procs": 2
+      }
+    }
+  ]
+}

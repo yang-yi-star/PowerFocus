@@ -17,6 +17,48 @@
 
 ## [Unreleased]
 
+### 新增：集群路由 + 集群状态 MCP 工具 + 集群网关原型（P1，2026-12-16 晚）
+
+- `cluster.py::route_plan(nodes, prompt_tokens, max_tokens)`：按最早完成时间排序
+  `est = queue_sec + prompt_tokens/prefill_tps + max_tokens/score`（prefill 缺省 = score×30）
+- MCP 只读工具 `pf_cluster_route`（纯计算）与 `pf_cluster_status`（读 `cluster-peers.json` → 均级账本 + peers）；
+  默认只读工具数 15 → 17
+- `tools/cluster_gateway.py`：OpenAI 兼容入口 `POST /v1/chat/completions` 按 route_plan 选 peer 并转发
+  （stream 透传、peer 密钥读 `api_key_file`、`/cluster/status`、`/v1/models`）
+- 单测新增 11 条（`test_cluster_route.py` 5、`test_cluster_gateway.py` 4、`test_mcp_cluster_plan.py` +2）
+- 真实冒烟：Ollama(11434，minicpm-v:latest) 作为 peer，网关 18099 → HTTP 200 14.7s 返回「好。」；测完已停
+- 全量 pytest **440 passed**（`logs/pytest-v016-cluster-p1-20261216.log`）
+- `.gitignore` 忽略 `/cluster-peers.json`（运行态，含内网地址）
+
+### 新增：多设备算力融合「均级调度」账本 + MCP 工具 `pf_cluster_plan`（2026-12-16 21:45）
+
+调研应用与论文后（`docs/cluster-fusion-research-20261216.md`），把「算力 5/15/100/150 取平均 →
+不足的补一个平均数 → 统一等级」落成可算账的纯函数 `mcp/powerfocus_mcp/cluster.py::level_plan()`：
+- `U = mean(score)`；每台设备领 1 个 U 级名额；`deficit = max(0, U−c)`、`surplus = max(0, c−U)`，恒有 Σdeficit == Σsurplus
+- `work_share = c_i / Σc`（water-filling，各设备同时完工）；`drop_below` 可选剔除弱设备后重算 U（Prima.cpp/Halda 结论）
+- 新只读 MCP 工具 `pf_cluster_plan`（不联网、不依赖应用在跑）；`tests/py/test_mcp_cluster_plan.py` 6 条
+- `test_mcp_server.py` 默认只读工具数 14 → 15
+- 全量 pytest **428 passed**（venv Python 3.13.0，`logs/pytest-v016-cluster-20261216.log`）
+- 另：D: 外置盘已恢复（`Get-PSDrive` 可见 2.19 TB 已用 / 809 GB 空闲），venv 恢复可用
+
+### 修复：MCP 本地推理把超窗/连接重置翻成结构化错误（2026-12-16 07:2x）
+
+实测 llama-server 的 400 响应体带 `type:"exceed_context_size_error"`、`n_prompt_tokens`、`n_ctx`
+（prompt 8302 tokens > 8192 时），但 `_execute_local_chat` 之前只回 `raw[:500]`，
+调用方分不出"超窗"还是"模型挂了"。新增 `_llama_error_fields()`：
+- `error_type` / `n_prompt_tokens` / `n_ctx` / `hint`（告诉调用方缩到 n_ctx 以内，或调大预设 c）
+- `ConnectionResetError` 等 → `error_type:"connection_reset"` + hint（先调 pf_model_ensure）
+- `_execute_local_chat` / `_execute_bench` 都接上；`tests/py/test_mcp_local_chat.py` 加 2 条
+全量 pytest **422 passed**（沙箱 Python3.13 + PYTHONPATH=venv site-packages；见
+`docs/incident-d-usb-drop-20261216-0657.md` —— 本轮 D: 外置 USB 硬盘掉线，venv 暂时不可用）。
+
+### 事故：D: 外置 USB 硬盘 06:57:16 掉线（非代码问题）
+
+盘体枚举仍在（`Win32_DiskDrive` 磁盘 1 `Generic External SCSI Disk Device`）但 Size=0；
+Python 0xc0000006 崩溃、router 报"模型文件都不存在"、venv python exit 103 都由它引起。
+preset 已从备份还原；`bench-parallel.py` 的 parallel=2 数据被打断；**待物理重插**。
+详见 `docs/incident-d-usb-drop-20261216-0657.md` 与错误库 104。
+
 ### 实测结论：投机解码在 8 GB 卡上是负收益（2026-12-16 02:31）
 
 拿同族 draft（Qwen3-0.6B-Q8_0，610 MB）配 Qwen3-8B-Q4_K_M，5 轮取中位：

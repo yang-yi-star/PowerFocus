@@ -139,3 +139,7 @@ tools/ps1-encoding-report.json
 /marketing\douyin\video_v0120/
 /marketing\douyin\video_v0120/
 *.bak-*
+
+# ---- 2026-12-16 多设备算力融合（P1）----
+# 本机集群节点表（含局域网地址与本机路径，属运行态，不入库）
+/cluster-peers.json

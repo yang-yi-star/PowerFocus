@@ -627,22 +627,68 @@
     } catch (e) { /* 列表失败不影响对话本身 */ }
   }
 
+  // 空状态的能力入口：prompt 会直接发进对话；view 会切到对应视图。
+  // 只列真实存在的能力，不做无法兑现的承诺。
+  const CAPS = [
+    { t: '机器状态', d: 'CPU、内存、温度与占用', p: '现在机器什么状态',
+      ico: 'M2 8h2.2l1.4-3.4 2 7 1.4-3.6H14' },
+    { t: '释放内存', d: '清理可回收占用', p: '帮我腾点内存',
+      ico: 'M8 2.2v3.4M8 10.4v3.4M2.2 8h3.4M10.4 8h3.4M4.1 4.1l2 2M9.9 9.9l2 2M11.9 4.1l-2 2M6.1 9.9l-2 2' },
+    { t: '游戏卡顿', d: '按瓶颈定位卡顿来源', p: '游戏有点卡',
+      ico: 'M2.4 11.6 8 2.8l5.6 8.8z' },
+    { t: '模型服务', d: '加载、显存与吞吐', view: 'models',
+      ico: 'M13.5 8A5.5 5.5 0 1 1 8 2.5c2.6 0 4.8 1.7 5.4 4M13.5 2.5v4h-4' },
+    { t: '组件自检', d: '内核与工具完整性检查', view: 'bootstrap',
+      ico: 'M1.5 8.5h3l1.5-4 2.5 7 1.5-3h4.5' },
+    { t: '运行日志', d: '动作、错误与审计记录', view: 'logs',
+      ico: 'M3 4h10M3 8h10M3 12h6' },
+  ];
+
   function emptyNode() {
     const empty = el('div', { class: 'chat-empty', id: 'chat-empty' });
-    empty.appendChild(el('div', { class: 'ce-title', text: '说一句你要做什么，它自己看数据、自己动手。' }));
-    empty.appendChild(el('div', { class: 'ce-sub', text: '可逆动作直接执行并记审计；破坏性动作不在它能力里。' }));
-    const chips = el('div', { class: 'chips' });
-    ['游戏有点卡', '帮我腾点内存', '现在机器什么状态'].forEach((t) => {
-      const c = el('button', { class: 'chip', text: t });
-      c.addEventListener('click', () => {
+    empty.appendChild(el('div', { class: 'ce-title', text: '告诉它你要做什么，它自己看数据、自己动手。' }));
+    empty.appendChild(el('div', { class: 'ce-sub', text: '可逆动作直接执行并记进审计；破坏性动作不在它能力范围里。' }));
+    const grid = el('div', { class: 'cap-grid' });
+    CAPS.forEach((c) => {
+      const card = el('button', { class: 'cap-card', type: 'button' });
+      const ico = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      ico.setAttribute('viewBox', '0 0 16 16');
+      ico.setAttribute('fill', 'none');
+      ico.setAttribute('stroke', 'currentColor');
+      ico.setAttribute('stroke-width', '1.4');
+      ico.setAttribute('stroke-linecap', 'round');
+      ico.setAttribute('stroke-linejoin', 'round');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', c.ico);
+      ico.appendChild(path);
+      const icoWrap = el('span', { class: 'cap-ico' });
+      icoWrap.appendChild(ico);
+      const body = el('span', { class: 'cap-body' },
+        el('span', { class: 'cap-t', text: c.t }),
+        el('span', { class: 'cap-d', text: c.d }));
+      const go = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      go.setAttribute('class', 'cap-go');
+      go.setAttribute('viewBox', '0 0 16 16');
+      go.setAttribute('fill', 'none');
+      go.setAttribute('stroke', 'currentColor');
+      go.setAttribute('stroke-width', '1.5');
+      go.setAttribute('stroke-linecap', 'round');
+      go.setAttribute('stroke-linejoin', 'round');
+      const goPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      goPath.setAttribute('d', 'M6 3.5 10.5 8 6 12.5');
+      go.appendChild(goPath);
+      card.append(icoWrap, body, go);
+      card.addEventListener('click', () => {
+        if (c.view) { switchView(c.view); return; }
         const input = $('chat-input');
         if (!input) return;
-        input.value = t;
+        input.value = c.p;
         sendChat();
       });
-      chips.appendChild(c);
+      grid.appendChild(card);
     });
-    empty.appendChild(chips);
+    empty.appendChild(grid);
+    empty.appendChild(el('div', { class: 'ce-foot', text: 'Enter 发送　·　Shift + Enter 换行　·　1–8 切换视图' }));
     return empty;
   }
 
@@ -2172,13 +2218,16 @@
     const wdToggle = $('wd-toggle');
     if (wdToggle) wdToggle.addEventListener('change', () => setWatchdog(wdToggle.checked));
     renderSkills();
-    document.querySelectorAll('.chip[data-prompt]').forEach((chip) => {
+    document.querySelectorAll('.chip[data-prompt], .cap-card[data-prompt]').forEach((chip) => {
       chip.addEventListener('click', () => {
         const input = $('chat-input');
         if (!input) return;
         input.value = chip.dataset.prompt || '';
         sendChat();
       });
+    });
+    document.querySelectorAll('.cap-card[data-view]').forEach((card) => {
+      card.addEventListener('click', () => switchView(card.dataset.view));
     });
     document.querySelectorAll('#chat-mode .seg-btn').forEach((b) => {
       b.addEventListener('click', () => setChatMode(b.dataset.mode));

@@ -199,16 +199,16 @@ select { font-size: 12px; }
   align-self: flex-start; color: var(--pf-text-primary); background: var(--pf-bg-sunken);
   border: 1px solid var(--pf-line); border-bottom-left-radius: 4px;
 }
-.chat-empty { max-width: 480px; }
+.chat-empty { max-width: 760px; }
 .chat-empty::before {
-  content: "P"; display: grid; place-items: center; width: 58px; height: 58px;
-  margin: 0 auto 20px; border-radius: 17px; color: #fff;
-  font-size: 25px; font-weight: 750;
-  background: linear-gradient(145deg, #76a0ff, #2856cf);
-  box-shadow: 0 12px 30px rgba(37,99,235,.20);
+  content: "P"; display: grid; place-items: center; width: 46px; height: 46px;
+  margin: 0 auto 16px; border-radius: 14px; color: #fff;
+  font-size: 20px; font-weight: 750;
+  background: linear-gradient(145deg, #5c8bff, #1f47b8);
+  box-shadow: 0 8px 20px rgba(37,99,235,.18);
 }
-.chat-empty .ce-title { font-size: 19px !important; line-height: 1.45 !important; font-weight: 680; color: var(--pf-text-primary) !important; letter-spacing: -.02em; }
-.chat-empty .ce-sub { margin-top: 8px; font-size: 12px !important; }
+.chat-empty .ce-title { font-size: 17px; line-height: 1.45; font-weight: 650; color: var(--pf-text-primary); letter-spacing: -.02em; }
+.chat-empty .ce-sub { margin-top: 6px; font-size: 12px; color: var(--pf-text-tertiary); }
 .chips { margin-top: 22px; gap: 8px; }
 .chip { padding: 8px 13px; font-size: 11px; background: var(--pf-bg-panel); border-color: var(--pf-line-strong); }
 .chip:hover { background: var(--pf-accent-dim); color: var(--pf-accent); }

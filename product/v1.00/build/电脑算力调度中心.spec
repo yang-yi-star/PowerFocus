@@ -34,7 +34,7 @@ _version_info = VSVersionInfo(
                 StringStruct("FileDescription", "PowerFocus 电脑算力调度中心"),
                 StringStruct("FileVersion", VER),
                 StringStruct("InternalName", "PowerFocus"),
-                StringStruct("LegalCopyright", "MIT License"),
+                StringStruct("LegalCopyright", "Apache-2.0"),
                 StringStruct("OriginalFilename", "电脑算力调度中心.exe"),
                 StringStruct("ProductName", "PowerFocus"),
                 StringStruct("ProductVersion", VER),

@@ -29,6 +29,10 @@ EXCLUDE_NAMES = {".auth_token", "router.pid", "rules_state.json",
                  ".v3.lock", ".v2.lock", ".lock", "kernel.state.json",
                  "heartbeat.json", "session.json"}
 EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".venv"}
+# 安卓手机节点素材（Termux APK + llama.cpp 安卓构建，合计约 110 MB）：只服务于
+# 实验性集群模式的手机节点，Windows 用户的更新包里带上是纯负担，整体排除。
+# 手机端安装步骤见 README「算力融合」一节的实验说明。
+EXCLUDE_RELATIVE = {("tools", "phone")}
 
 
 def sha256(path: Path) -> str:
@@ -67,8 +71,11 @@ def bundle_files() -> list[tuple[Path, str]]:
     for d in BUNDLE_DIRS:
         base = ROOT / d
         for path in sorted(base.rglob("*")):
-            if path.is_file() and not _skip(path):
-                out.append((path, d + "/" + path.relative_to(base).as_posix()))
+            if not path.is_file() or _skip(path):
+                continue
+            if tuple(path.relative_to(ROOT).parts[:2]) in EXCLUDE_RELATIVE:
+                continue
+            out.append((path, d + "/" + path.relative_to(base).as_posix()))
 
     example = ROOT / "config" / "inference.example.json"
     if example.is_file():

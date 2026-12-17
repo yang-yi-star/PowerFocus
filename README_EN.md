@@ -5,9 +5,11 @@
 [![License](https://img.shields.io/github/license/yang-yi-star/PowerFocus)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D4)](#quick-start-from-source)
 
-PowerFocus is a **single-machine** Windows desktop console that treats process priority,
-memory headroom and local LLM inference as one resource pool. It is not a cluster
-scheduler and it does not manage remote machines.
+PowerFocus is a Windows desktop console that treats process priority, memory headroom and
+local LLM inference as one resource pool. Its core is **single-machine** scheduling. An
+experimental, opt-in cluster mode (see [Cluster mode](#cluster-mode-experimental-opt-in))
+can pool compute from LAN devices and a USB-attached Android phone, but it is not a
+production cluster scheduler and it never manages remote machines on your behalf.
 
 > Maintained by one developer, still at the 0.x stage. Source code in this repository is
 > original work licensed under Apache-2.0. The downloadable single-file `.exe`
@@ -36,6 +38,40 @@ scheduler and it does not manage remote machines.
   consent it is downloaded from the vendor's official source, signature-verified,
   and its official report is parsed.
   This project has no affiliation with, endorsement from, or partnership with the vendor.
+
+## Cluster mode (experimental, opt-in)
+
+Multi-device pooling implements one sentence — *"take 5 / 15 / 100 / 150, average them, top up
+whatever falls short, and then bill everything at that single level"* — as three computable
+steps:
+
+1. **Unified level U = mean compute of active devices.** Devices below U carry a deficit,
+   devices above U carry a surplus, and Σdeficit ≡ Σsurplus by construction. "Topping up"
+   a weak device means **moving its work to a surplus device**, never fabricating compute.
+2. **Work share w_i = c_i / Σc**, so every device finishes at the same time — not 1/n.
+3. **Admission threshold** `drop_below` (default 0; try from 0.2): weak nodes are excluded and
+   U is recomputed. This follows Prima.cpp, where 6 devices were slower than 3.
+
+Measured on 2026-12-16 with three real nodes (host CPU + host GPU + one Android phone CPU):
+self-bench write-back → conserved level ledger → gateway dispatch by `work_share`;
+12 real requests landed **10 / 1 / 1** against a theoretical 9.81 / 1.15 / 1.04, every
+deviation below 0.5 requests; circuit breaking kicked in after 2 consecutive 502s and moved
+all traffic to the surviving node.
+
+**Limits — read before relying on it:**
+
+- **Experimental, not a product capability.** `tools/cluster_gateway.py` and each node are
+  started **by hand**; there is no autostart and closing the terminal stops everything.
+- The phone joins over one USB cable (`adb forward`) and **drops whenever the cable is pulled
+  or the process is killed**; the phone side does not self-recover.
+- The numbers above were taken while an unrelated training job held ~19 GB of RAM and only
+  783 MB stayed free. They describe that moment, **not the hardware ceiling, and must not be
+  quoted externally**.
+- llama.cpp RPC is described upstream as "fragile and insecure": loopback or LAN only.
+- Under Termux the NPU (HTP / Hexagon) is unavailable, and the OpenCL backend segfaults on
+  some devices (observed on a HONOR 90).
+- Android packages and the Termux APK are third-party binaries and are **not** committed
+  (`tools/phone/` is ignored); `cluster-peers.json` holds LAN addresses and stays untracked.
 
 ## Architecture
 

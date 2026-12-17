@@ -1003,12 +1003,17 @@ async def health():
     kernel_alive 保持原字段，避免破坏既有前端与 MCP 契约。
     """
     alive = await kernel_alive()
+    ident = version.build_identity()
     return {
         "app": "ok", "name": PRODUCT_NAME,
         "version": version.release_version(), "slot": version.SLOT,
         "kernel_version": KERNEL_DIR.name,
         "kernel_alive": alive,
         "ready": alive,
+        # 构建身份：只放 commit 短哈希与 dirty 标记（非敏感），
+        # 与 exe 旁 VERSION.json、界面脚注同一来源。
+        "commit": ident["commit"],
+        "dirty": ident["dirty"],
         "frozen": _frozen(),
         "port": _ACTIVE["port"],
     }
@@ -1836,6 +1841,7 @@ async def about():
         "third_party_notice": "THIRD_PARTY_NOTICES.md",
         "python": sys.version.split()[0],
         "frozen": _frozen(),
+        "build": version.build_identity(),
     }
 
 

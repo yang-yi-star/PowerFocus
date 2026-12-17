@@ -143,3 +143,15 @@ tools/ps1-encoding-report.json
 # ---- 2026-12-16 多设备算力融合（P1）----
 # 本机集群节点表（含局域网地址与本机路径，属运行态，不入库）
 /cluster-peers.json
+
+# ---- 2026-12-17 补：手机节点第三方二进制（合计约 110 MB，绝不入库）----
+# Termux APK 与 llama.cpp 安卓 arm64 预编译包属第三方资产，用户按文档自行下载；
+# 仓库只保留接入步骤与启动参数，不保留二进制本体。
+tools/phone/
+
+# ---- 2026-12-17 补：构建中间产物与本机备份（生成物，不入库）----
+# spec 每次构建都会重写 version_info.txt（版本号来自 app/VERSION.json），
+# 它是产物不是配置；build/build 是 PyInstaller 的 workpath 输出。
+product/v1.00/build/build/
+product/v1.00/build/version_info.txt
+tools/backups/

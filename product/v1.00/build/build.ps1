@@ -101,13 +101,37 @@ if ($code -ne 0) { throw "打包失败，退出码 $code（详见 $packLog）" }
 
 $out = Join-Path $Root 'dist\电脑算力调度中心.exe'
 $Dist = Split-Path $out -Parent
+# 2026-12-17：构建身份写进 VERSION.json。
+# 目的：/api/health、/api/about、界面脚注与分发物能对上同一份身份，
+# 避免 11-24 记的"同名 Release 四个 SHA256 互不相同 / 源码修了手上没变"。
+# 取不到 git 信息时写空串与 null，不臆造、不阻断打包（离线构建仍可用）。
+$GitCommit = ''
+$GitSubject = ''
+$GitDirty = $null
+try {
+    $GitCommit = ([string](& git -C $Repo rev-parse --short HEAD 2>$null)).Trim()
+    $GitSubject = ([string](& git -C $Repo log -1 --format=%s 2>$null)).Trim()
+    $porcelain = [string](& git -C $Repo status --porcelain 2>$null)
+    $GitDirty = [bool]($porcelain.Trim().Length -gt 0)
+} catch {
+    Write-Host "警告：读取 git 身份失败（$($_.Exception.Message)），VERSION.json 将留空字段"
+}
+$ExeSha = ''
+if (Test-Path -LiteralPath $out) {
+    $ExeSha = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 $DistVersion = [ordered]@{
     release = $ReleaseTag
     product_slot = 'v1.00'
     kernel_version = $curVer
     built_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    commit = $GitCommit
+    commit_subject = $GitSubject
+    dirty = $GitDirty
+    exe_sha256 = $ExeSha
 }
 $DistVersion | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Dist 'VERSION.json') -Encoding utf8NoBOM
+"构建身份：$ReleaseTag @ $GitCommit (dirty=$GitDirty) exe=$($ExeSha.Substring(0,[Math]::Min(12,$ExeSha.Length)))"
 # 2026-11-24（P1-1）：把许可证附件复制到 dist，和 exe 一起分发。
 $Attachments = @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'SBOM.cdx.json')
 foreach ($name in $Attachments) {

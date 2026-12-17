@@ -72,6 +72,38 @@ def release_version() -> str:
     return g or _DEV
 
 
+def build_identity() -> dict:
+    """构建身份：commit / dirty / exe_sha256 / built_at。
+
+    与 release_version() 读同一个 VERSION.json（打包后是 exe 旁的，源码运行是
+    app/VERSION.json），保证 /api/health、/api/about 与分发物是同一套身份。
+    字段缺失时返回空串 / None，不臆造，不抛异常。
+    """
+    out = {
+        "commit": "",
+        "commit_subject": "",
+        "dirty": None,
+        "exe_sha256": "",
+        "built_at": "",
+    }
+    p = _version_json_path()
+    if p is None:
+        return out
+    try:
+        d = json.loads(p.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return out
+    if not isinstance(d, dict):
+        return out
+    for key in ("commit", "commit_subject", "exe_sha256", "built_at"):
+        v = d.get(key)
+        if isinstance(v, str):
+            out[key] = v.strip()
+    if isinstance(d.get("dirty"), bool):
+        out["dirty"] = d["dirty"]
+    return out
+
+
 def repo_url() -> str:
     return "https://github.com/%s/%s" % (REPO_OWNER, REPO_NAME)
 

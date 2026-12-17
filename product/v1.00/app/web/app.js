@@ -2238,7 +2238,16 @@
     restoreMaint();
     bind();
     api('/api/about', { timeout: 6000 })
-      .then((d) => { if (d && d.release) setText('foot-ver', d.release); })
+      .then((d) => {
+        if (!d || !d.release) return;
+        /* 构建身份：release + commit 短哈希（+脏工作区标记），
+           与 /api/health 和 exe 旁 VERSION.json 同源，避免"改了什么看不清"。 */
+        const b = d.build || {};
+        const parts = [d.release];
+        if (b.commit) parts.push(b.commit);
+        if (b.dirty === true) parts.push('dirty');
+        setText('foot-ver', parts.join(' · '));
+      })
       .catch(() => { /* 版本读不到就保持 -- ，不影响使用 */ });
     skeleton($('ov-top'), 6);
     skeleton($('proc-body'), 10);

@@ -25,7 +25,11 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"PowerFocus-MCP-{release}.zip"
     files = sorted(
-        (p for p in (ROOT / "mcp").rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"),
+        (p for p in (ROOT / "mcp").rglob("*")
+         if p.is_file()
+         and "__pycache__" not in p.parts
+         and p.suffix != ".pyc"
+         and ".bak" not in p.name),
         key=lambda p: p.as_posix(),
     )
     with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:
@@ -38,6 +42,8 @@ def main() -> int:
             raise SystemExit(f"MCP ZIP 缺少必要文件：{sorted(required - names)}")
         if any("__pycache__" in name or name.endswith(".pyc") for name in names):
             raise SystemExit("MCP ZIP 含 Python 缓存")
+        if any(".bak" in name for name in names):
+            raise SystemExit("MCP ZIP 含 .bak 备份文件")
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     print(f"MCP_ZIP={output}")
     print(f"FILES={len(files)}")

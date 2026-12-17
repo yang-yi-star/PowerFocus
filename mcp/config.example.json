@@ -1,5 +1,5 @@
 {
-  "_comment": "PowerFocus MCP 0.14.0 客户端配置样例。把 <...> 换成本机实际路径后，复制到你的 AI 客户端 MCP 配置文件里。只读是默认策略，无需任何开关。桌面应用不在跑时，MCP 会自动直连内核文件总线（health/snapshot/scenes/processes/command 仍可用）。",
+  "_comment": "PowerFocus MCP 0.16.1 客户端配置样例。把 <...> 换成本机实际路径后，复制到你的 AI 客户端 MCP 配置文件里。默认只读 17 个工具，无需任何开关。桌面应用不在跑时，MCP 会自动直连内核：health/snapshot/scenes/processes/rules_list/train_status 与 cluster_plan/cluster_route/cluster_status/gpu_contention 仍可用，其余 7 个只读工具需应用在线。",
   "mcpServers": {
     "powerfocus": {
       "command": "python",

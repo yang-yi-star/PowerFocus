@@ -647,7 +647,9 @@ class Runtime:
 
         raise RuntimeError(
             "「%s」只有桌面应用在运行时才可用（依赖后台采样/扫描/路由状态）。"
-            "直连内核可用的能力：health、snapshot、scenes、command。"
+            "直连可用的只读工具：pf_health、pf_snapshot、pf_scenes、pf_processes、"
+            "pf_rules_list、pf_train_status、pf_cluster_plan、pf_cluster_route、"
+            "pf_cluster_status、pf_gpu_contention。"
             "要放开全部能力，请先启动 PowerFocus 桌面程序。" % path)
 
     def _api_http(self, method: str, path: str, payload: dict | None = None,

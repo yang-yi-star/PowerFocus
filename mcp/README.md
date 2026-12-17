@@ -1,9 +1,10 @@
-# PowerFocus MCP Server 0.14.0
+# PowerFocus MCP Server 0.16.1
 
 让任何支持 MCP 的 AI 客户端（Claude、Cursor、VS Code、ChatGPT、各类 Agent）把
 PowerFocus 识别成 MCP Server 并加载使用。
 
-- **产品版本**：`0.14.0`，与主应用 Release `v0.14.0` 一致（规则见 `docs/VERSION_POLICY.md`）
+- **产品版本**：`0.16.1`，与主应用 Release `v0.16.1` 一致（规则见 `docs/VERSION_POLICY.md`）
+- **工具规模**：默认 **17 个只读工具**；开启写权限后另有 **12 个写工具** + **1 个高危安装工具**（共 30）
 - **协议版本**：默认 `2026-07-28`（无状态核心），兼容 `2025-06-18` / `2025-03-26` / `2024-11-05`
 - **传输**：`stdio`，逐行 JSON-RPC 2.0
 - **依赖**：**零第三方依赖**，仅 Python 3.10+ 标准库
@@ -41,7 +42,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python mcp/powerfocus_mc
 | 维度 | 旧 `mcp-server.py` | 本发行物 `mcp/` |
 |---|---|---|
 | 后端通道 | 直写 `commands/in` 命令总线，绕过全部 HTTP 鉴权 | 优先 HTTP（复用 `X-PF-Token`、白名单、限流）；应用不在时降级直连总线，**仍保留白名单与 nonce 确认**（见第 5 节） |
-| 默认能力 | 全部 16 个工具（含写操作）+ 229 项 REA 逆向工具 | **默认只读 12 个工具**；REA 完全不提供 |
+| 默认能力 | 全部 16 个工具（含写操作）+ 229 项 REA 逆向工具 | **默认只读 17 个工具**；REA 完全不提供 |
 | 写操作 | 无二次确认、无审计 | 默认不暴露；需显式开关 + 一次性确认 nonce |
 | 审计 | 无 | 每次调用写 `%LOCALAPPDATA%\PowerFocus\mcp\audit.jsonl`（只记参数键名，不记值/令牌） |
 | 协议 | 强制先 `initialize`，否则 `-32000` | 无状态：任何请求可独立到达；同时兼容旧握手 |
@@ -52,17 +53,51 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python mcp/powerfocus_mc
 都能压低/结束本机进程、启停服务、apply 调参，并调用 REA 对本机文件做静态逆向。
 因此本发行物不再复用它的工具集与转发逻辑。
 
-## 3. 默认工具（只读）
+## 3. 工具清单（默认只读 17 个）
 
-`pf_health`、`pf_snapshot`、`pf_processes`、`pf_models`、`pf_scenes`、
-`pf_router_status`、`pf_security_status`、`pf_security_scan_status`、`pf_audit_log`、
-`pf_bootstrap_check`、`pf_parse_command`、`pf_train_status`、`pf_rules_list`。
+默认 `tools/list` 只返回只读工具，共 17 个，按用途分四组。
 
-写工具（`pf_run_command`、`pf_boost_model`、`pf_chat`、`pf_security_scan`、
-`pf_train_takeover`、`pf_rules_control`、`pf_model_load`、`pf_model_unload`、
-`pf_scene_apply`）与高危工具
-（`pf_install_component`）只有设置 `POWERFOCUS_MCP_ALLOW_WRITE=1`
-（安装类另需 `POWERFOCUS_MCP_ALLOW_INSTALL=1`）后才会出现在 `tools/list`。
+### 3.1 机器与状态（9）
+
+`pf_health`（服务与内核健康）、`pf_snapshot`（CPU/内存/模型/内核快照）、
+`pf_processes`（进程列表，可按名称或 PID 过滤）、`pf_models`（模型与当前路由）、
+`pf_scenes`（场景预设）、`pf_router_status`（调度路由状态）、
+`pf_security_status`（安全态势摘要）、`pf_security_scan_status`（扫描进度与结果）、
+`pf_audit_log`（应用内审计记录）。
+
+### 3.2 组件与指令（3）
+
+`pf_bootstrap_check`（7 项组件自检，只读不下载）、`pf_parse_command`（中文指令解析预览，
+不执行）、`pf_rules_list`（规则引擎现状：启用态、触发次数、当前作用进程）。
+
+### 3.3 算力融合与 GPU（4）
+
+| 工具 | 作用 | 是否需要应用 |
+|---|---|---|
+| `pf_cluster_plan` | 均级调度账本：给每台设备一个实测算力分，算出统一等级 U、倍率与份额，谁该补谁供血（Σ缺口 ≡ Σ盈余）。纯计算，不联网 | 不需要 |
+| `pf_cluster_route` | 多设备派活排序：按最早完成时间（排队 + prefill + decode）给候选节点排队并给 best | 不需要 |
+| `pf_cluster_status` | 读 `cluster-peers.json` 并返回同一套账本 | 不需要 |
+| `pf_gpu_contention` | 查 GPU 是否被别的进程/驱动复位污染（显存、CUDA 进程、nvlddmkm 153、功耗频率）。跑基准前先调它，避免拿脏数据做判断 | 不需要 |
+
+`pf_cluster_plan` 的口径说明：`score` 必须是**同一基准的实测值**（例如都用 decode tok/s），
+不同基准混进来算出的 U 没有意义。`drop_below` 是入池门槛，低于 `当前平均分 × 该系数`
+的设备会被剔除，建议从 0.2 起试。
+
+### 3.4 训练接管（1）
+
+`pf_train_status`（当前接管状态：句柄、PID、档位、守卫、基线）。
+
+### 3.5 写工具（12，需 `POWERFOCUS_MCP_ALLOW_WRITE=1`）
+
+`pf_run_command`、`pf_boost_model`、`pf_chat`、`pf_security_scan`、`pf_train_takeover`、
+`pf_rules_control`、`pf_model_load`、`pf_model_unload`、`pf_scene_apply`、
+`pf_bench`、`pf_cluster_bench`、`pf_model_ensure`。
+
+### 3.6 高危工具（1，另需 `POWERFOCUS_MCP_ALLOW_INSTALL=1`）
+
+`pf_install_component`（组件下载与安装，会写本机文件）。
+
+写工具与高危工具默认**不出现在 `tools/list` 里**，不是"出现但拒绝执行"。
 
 `pf_security_scan` 用于下载准入与故障取证：默认 `process_level=0`（只报告、不处置），
 要真正清除威胁必须显式传 `disinfect_confirm=yes`。扫描在后台执行，
@@ -96,6 +131,10 @@ commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.res
 | `pf_health` | 合成健康态（`channel: direct`、内核版本、存活判定） |
 | `pf_snapshot` | 执行 `status` 命令，读 `commands/out/status.json` |
 | `pf_scenes` | 解析 `versions/<v>/scenes.json` |
+| `pf_cluster_plan` | 本地纯计算：均级账本（统一等级 U、倍率、缺口/盈余守恒），不联网、不读写业务文件 |
+| `pf_cluster_route` | 本地纯计算：按最早完成时间给候选节点排队并给 best |
+| `pf_cluster_status` | 读本机 `cluster-peers.json`，返回同一套账本 |
+| `pf_gpu_contention` | 本地查询显存、CUDA 进程、驱动复位事件、功耗频率，判断基准是否可信 |
 | `pf_processes` | `tasklist` 取样，按内存降序（无 CPU%，不给假数） |
 | `pf_run_command` | 直接把 `action` 下发内核（仍受白名单与 nonce 确认约束） |
 | `pf_train_status` | 读本机 `%LOCALAPPDATA%\PowerFocus\pf-train\` 记录（命令行与 MCP 共用） |
@@ -110,10 +149,21 @@ commands/in/<id>.json  →  内核轮询执行  →  commands/done/<id>.json.res
 即使桌面应用在跑也一样——这几个能力本身跑在内核里，应用层只是转发器，而转发器的
 动作白名单编译在 exe 里，改源码不重打包不生效。直连绕开这层中间商，行为更可预期。
 
-**直连模式下明确不可用**（会返回原因，不假装成功）：`pf_models`、`pf_router_status`、
-`pf_security_*`、`pf_audit_log`、`pf_bootstrap_check`、`pf_parse_command`、`pf_chat`、
-`pf_boost_model`、`pf_train_*` —— 这些依赖应用的后台采样、模型路由与扫描引擎。
+**直连实测结论（2026-12-17，17 个只读逐个调用验证）**
+
+可直连（10 个，不依赖应用）：`pf_health`、`pf_snapshot`、`pf_scenes`、`pf_processes`、
+`pf_rules_list`、`pf_train_status`、`pf_cluster_plan`、`pf_cluster_route`、
+`pf_cluster_status`、`pf_gpu_contention`。
+
+不可直连（7 个，会明确回报原因而不是假装成功）：`pf_models`、`pf_router_status`、
+`pf_security_status`、`pf_security_scan_status`、`pf_audit_log`、`pf_bootstrap_check`、
+`pf_parse_command` —— 这些依赖应用的后台采样、安全扫描、模型路由与指令解析。
 要用它们，启动桌面程序即可，MCP 会自动切回 HTTP。
+
+写工具里可在直连下工作：`pf_chat`（仅 `target=local`）、`pf_bench`、`pf_cluster_bench`、
+`pf_model_ensure`、`pf_model_load`、`pf_model_unload`、`pf_rules_control`、
+`pf_scene_apply`、`pf_train_takeover`、`pf_run_command`；
+`pf_boost_model`、`pf_security_scan` 需要应用在线。
 
 注：模型加载后 `127.0.0.1:<port>/v1/*` 需要 `Authorization: Bearer <.model_key 内容>`，
 不带会拿到 401 `Invalid API Key`——这是 llama.cpp router 自己的鉴权，不是 PowerFocus 加的。
@@ -176,7 +226,48 @@ mcp/
 └── powerfocus_mcp/
     ├── __init__.py              # 版本常量
     ├── direct.py                # 直连内核（文件总线客户端，无 GUI 依赖）
+    ├── cluster.py               # 均级调度账本与派活排序的纯计算实现
+    ├── cluster_bench.py         # 多节点基准取样
+    ├── train.py                 # 训练接管（句柄、档位、内存守卫、基线还原）
     └── server.py                # MCP Server 主体
 ```
 
-发版时整个 `mcp/` 打成 `PowerFocus-MCP-v0.14.0.zip`，作为该 tag Release 的独立附件。
+发版时整个 `mcp/` 打成 `PowerFocus-MCP-v0.16.1.zip`，作为该 tag Release 的独立附件。
+
+## 10. 五分钟接入自检
+
+装完别急着接客户端，先确认 MCP 本体是通的。下面两条命令任选其一，输出里出现
+`"app": "ok"` 就算通。
+
+**Windows PowerShell**
+
+```powershell
+$env:POWERFOCUS_ROOT = 'E:\PowerFocus'
+'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pf_health","arguments":{}}}' |
+  python "$env:POWERFOCUS_ROOT\mcp\powerfocus_mcp\server.py"
+```
+
+**Linux / macOS**
+
+```bash
+export POWERFOCUS_ROOT=/path/to/PowerFocus
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pf_health","arguments":{}}}' \
+  | python "$POWERFOCUS_ROOT/mcp/powerfocus_mcp/server.py"
+```
+
+看两个字段判断状态：
+
+- `"channel": "http"`：桌面应用在线，30 个工具全可用（写工具需开关）。
+- `"channel": "direct"`：应用没开，走直连。17 个只读里 10 个可用，见第 5 节清单。
+
+再确认工具数量对不对：把上面命令里的 `tools/call` 换成 `tools/list`，`params` 换成 `{}`，
+数一下 `name` 出现的次数——**默认应该是 17**。数量不对说明加载的是旧版本包。
+
+**接进客户端**：`config.example.json` 里有 Claude Desktop、Cursor、VS Code 的现成片段，
+把 `command` 改成你自己的 python 路径。三个最常见的接入错误：
+
+| 现象 | 原因 |
+|---|---|
+| 客户端显示 server 已连接但没有工具 | 加载的是旧 `mcp/` 目录，`VERSION.json` 与 `server.py` 不同步 |
+| 一调用就 `未找到本机令牌` | 没设 `POWERFOCUS_ROOT`，MCP 找不到 `.auth_token` |
+| 工具数量只有 9 个 | 用的是 v0.14.0 以前的包，集群与 GPU 工具尚未加入 |

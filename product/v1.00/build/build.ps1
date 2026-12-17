@@ -109,14 +109,20 @@ $GitCommit = ''
 $GitSubject = ''
 $GitDirty = $null
 try {
-    $GitCommit = ([string](& git -C $Repo rev-parse --short HEAD 2>$null)).Trim()
-    $GitSubject = ([string](& git -C $Repo log -1 --format=%s 2>$null)).Trim()
+    # 注意：PowerShell 中 `[string](& cmd)` 在命令无输出时得到 AutomationNull，
+    # 直接 .Trim() 会抛 "You cannot call a method on a null-valued expression"。
+    # 统一按"取行数组 → 过滤空行"处理，不依赖 [string] 转换。
+    $commitLines = @(& git -C $Repo rev-parse --short HEAD 2>$null)
+    $subjectLines = @(& git -C $Repo log -1 --format=%s 2>$null)
     # dirty 只表示"源码有未提交改动"。LICENSES/ 与 SBOM.cdx.json 是构建生成物，
     # 由生成器按 commit 时间复现，不计入 dirty——否则每轮打包都会自称脏。
-    $porcelain = [string](& git -C $Repo status --porcelain -- . ':(exclude)LICENSES' ':(exclude)SBOM.cdx.json' 2>$null)
-    $GitDirty = [bool]($porcelain.Trim().Length -gt 0)
+    $porcelainLines = @(& git -C $Repo status --porcelain -- . ':(exclude)LICENSES' ':(exclude)SBOM.cdx.json' 2>$null)
+    $GitCommit = (($commitLines | Where-Object { $_ }) -join ' ').Trim()
+    $GitSubject = (($subjectLines | Where-Object { $_ }) -join ' ').Trim()
+    $dirtyCount = ($porcelainLines | Where-Object { $_ -and "$_".Trim() } | Measure-Object).Count
+    $GitDirty = [bool]($dirtyCount -gt 0)
 } catch {
-    Write-Host "警告：读取 git 身份失败（$($_.Exception.Message)），VERSION.json 将留空字段"
+    Write-Host "警告：读取 git 身份失败（$($_.Exception.Message)），commit/subject/dirty 将留空"
 }
 $ExeSha = ''
 if (Test-Path -LiteralPath $out) {

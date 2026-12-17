@@ -19,7 +19,9 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
+import subprocess
 import sys
 import uuid
 from importlib import metadata
@@ -32,6 +34,30 @@ LICENSE_DIR = ROOT / "LICENSES"
 SBOM_PATH = ROOT / "SBOM.cdx.json"
 NOTICES_PATH = ROOT / "THIRD_PARTY_NOTICES.md"
 INDEX_PATH = LICENSE_DIR / "index.json"
+
+
+def _build_timestamp() -> str:
+    """可复现的构建时间戳，不用 ``now()``。
+
+    优先级：``SOURCE_DATE_EPOCH`` → git 最后一次提交时间 → 当前时间（仅兜底）。
+    目的：同一 commit 重复打包产出同一份 LICENSES/SBOM，不因"打包时刻"
+    反复把已跟踪的生成物弄脏（否则构建身份里的 dirty 永远是 true）。
+    """
+    epoch = (os.environ.get("SOURCE_DATE_EPOCH") or "").strip()
+    if epoch.isdigit():
+        return dt.datetime.fromtimestamp(
+            int(epoch), dt.timezone.utc
+        ).astimezone().isoformat(timespec="seconds")
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "log", "-1", "--format=%cI"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except Exception:
+        pass
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
 
 SKIP = {"pip"}
 LICENSE_SUFFIXES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
@@ -247,7 +273,7 @@ def build_index(check_only: bool = False) -> dict:
     extra_in_lock = sorted(set(lock) - {norm(p["name"]) for p in packages})
 
     index = {
-        "generated_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "generated_at": _build_timestamp(),
         "root": ".",
         "generator": "tools/generate_license_bundle.py",
         "package_count": len(packages),

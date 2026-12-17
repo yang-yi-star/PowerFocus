@@ -111,7 +111,9 @@ $GitDirty = $null
 try {
     $GitCommit = ([string](& git -C $Repo rev-parse --short HEAD 2>$null)).Trim()
     $GitSubject = ([string](& git -C $Repo log -1 --format=%s 2>$null)).Trim()
-    $porcelain = [string](& git -C $Repo status --porcelain 2>$null)
+    # dirty 只表示"源码有未提交改动"。LICENSES/ 与 SBOM.cdx.json 是构建生成物，
+    # 由生成器按 commit 时间复现，不计入 dirty——否则每轮打包都会自称脏。
+    $porcelain = [string](& git -C $Repo status --porcelain -- . ':(exclude)LICENSES' ':(exclude)SBOM.cdx.json' 2>$null)
     $GitDirty = [bool]($porcelain.Trim().Length -gt 0)
 } catch {
     Write-Host "警告：读取 git 身份失败（$($_.Exception.Message)），VERSION.json 将留空字段"

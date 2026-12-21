@@ -8,6 +8,6 @@
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.11
 pytest==9.2.0
-ruff==0.17.7
+ruff==0.17.8
 # Starlette 1.10 TestClient 的官方新传输；运行时 HTTP 仍使用 requirements.txt 的 httpx。
 httpx2==2.18.1
